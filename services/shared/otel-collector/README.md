@@ -24,11 +24,18 @@ An OpenTelemetry Collector (contrib distribution, pinned) that receives traces a
   `UNSPECIFIED`). Prometheus stores them as `log_records_total`. Only the count leaves that pipeline, and the stored
   records are unchanged.
 - **Masking:** before logs and traces are stored, `transform/mask`, `transform/mask-spans` and `redaction` mask
-  personal fields and secrets by key name, and emails, Israeli mobile numbers, ICCIDs, card numbers (`[CARD]`) and
-  passport-like path segments (`/AB1234567`) by pattern. Card numbers are matched by issuer prefix and card length,
+  personal fields and secrets by key name, and emails, card numbers (`[CARD]`) and passport-like path segments
+  (`/AB1234567`) by pattern. Card numbers are matched by issuer prefix and card length,
   with no Luhn check. On a span with `http.route`, a path segment whose route parameter is named after a masked key
   (`/users/:phoneNumber`, `/lookup/:passport`) becomes `[REDACTED]` in `url.path`, `http.target`, `url.full` and
   `http.url`.
+- **A stack's own masking:** the keys and patterns above are generic. A stack adds its own keys in
+  `OTEL_MASK_EXTRA_KEYS`, which every key list ends with: alternatives each starting with `|`, without backslashes,
+  such as `|order_?secret|vin`. They match JSON keys as written and route parameters in any case, so `_?` covers
+  snake_case and camelCase. Its own value patterns, such as its country's phone numbers, go in a config file mounted
+  at `/etc/otelcol-contrib/stack.yaml`, which the Collector merges over `config.yaml`: it fills the empty
+  `transform/mask-stack` (log and span event statements) and `redaction/stack` (`blocked_values`), which run after the
+  generic rules. Without either, only the generic rules apply.
 - **Its own metrics** (received, refused, sent, failed and queued, per signal and exporter) are served in
   Prometheus format on port `8888` of its networks, for Prometheus to scrape. Failure counters appear
   after the first failure.
