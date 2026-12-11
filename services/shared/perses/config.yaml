@@ -1,0 +1,13 @@
+# No volume: dashboards come from the provisioning files, and a UI edit lasts until the container is recreated.
+database:
+  file:
+    folder: /perses/data
+    extension: yaml
+provisioning:
+  folders:
+    - /etc/perses/provisioning
+  # Re-applying sooner would undo UI edits within minutes; every deploy recreates the container anyway.
+  interval: 24h
+security:
+  # Reachable only from the host's loopback and the internal network; see README.md.
+  enable_auth: false

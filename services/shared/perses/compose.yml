@@ -1,0 +1,22 @@
+services:
+  perses:
+    mem_limit: 256m
+    build:
+      context: .
+    # The host's loopback only: reach it through an SSH tunnel.
+    ports:
+      - 127.0.0.1:8080:8080
+    networks:
+      - perses-network
+    healthcheck:
+      test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    restart: unless-stopped
+
+networks:
+  perses-network:
+    driver: bridge

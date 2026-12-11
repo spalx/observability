@@ -1,0 +1,244 @@
+kind: Dashboard
+metadata:
+  name: postgres
+  project: observability
+spec:
+  display:
+    name: Postgres
+  duration: 1h
+  refreshInterval: 1m
+  variables:
+  - kind: ListVariable
+    spec:
+      name: product
+      display:
+        name: Product
+      allowMultiple: false
+      allowAllValue: true
+      customAllValue: .*
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          labelName: product
+  - kind: ListVariable
+    spec:
+      name: service
+      display:
+        name: Service
+      allowMultiple: true
+      allowAllValue: true
+      defaultValue: $__all
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          labelName: service
+          matchers:
+          - pg_up{product=~"$product"}
+  panels:
+    connections:
+      kind: Panel
+      spec:
+        display:
+          name: Connections
+          description: 'Connections to each service''s Postgres, and its max_connections'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (service) (pg_stat_activity_count{product=~"$product", service=~"$service"})'
+                seriesNameFormat: '{{service}} connections'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max by (service) (pg_settings_max_connections{product=~"$product", service=~"$service"})'
+                seriesNameFormat: '{{service}} limit'
+    connection_states:
+      kind: Panel
+      spec:
+        display:
+          name: Connections by state
+          description: 'Active, idle, and idle in a transaction'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (service, state) (pg_stat_activity_count{product=~"$product", service=~"$service"}) > 0'
+                seriesNameFormat: '{{service}} {{state}}'
+    transactions:
+      kind: Panel
+      spec:
+        display:
+          name: Transactions per second
+          description: 'Transactions committed and rolled back'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: counts/sec
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (service) (rate(pg_stat_database_xact_commit{product=~"$product", service=~"$service",datname!~"template.*|postgres"}[5m]))'
+                seriesNameFormat: '{{service}} committed'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (service) (rate(pg_stat_database_xact_rollback{product=~"$product", service=~"$service",datname!~"template.*|postgres"}[5m]))'
+                seriesNameFormat: '{{service}} rolled back'
+    locks:
+      kind: Panel
+      spec:
+        display:
+          name: Locks and deadlocks
+          description: 'Locks held now, and deadlocks per minute'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (service) (pg_locks_count{product=~"$product", service=~"$service",datname!~"template.*|postgres"})'
+                seriesNameFormat: '{{service}} locks'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (service) (rate(pg_stat_database_deadlocks{product=~"$product", service=~"$service",datname!~"template.*|postgres"}[5m])) * 60'
+                seriesNameFormat: '{{service}} deadlocks per minute'
+    longest_transaction:
+      kind: Panel
+      spec:
+        display:
+          name: Longest running transaction
+          description: 'Age of the oldest open transaction'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: seconds
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max by (service) (pg_stat_activity_max_tx_duration{product=~"$product", service=~"$service"})'
+                seriesNameFormat: '{{service}}'
+    size:
+      kind: Panel
+      spec:
+        display:
+          name: Database size
+          description: 'Size of each service''s database'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: bytes
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max by (service, datname) (pg_database_size_bytes{product=~"$product", service=~"$service",datname!~"template.*|postgres"})'
+                seriesNameFormat: '{{service}} {{datname}}'
+    slow_queries:
+      kind: Panel
+      spec:
+        display:
+          name: Slowest queries
+          description: 'The ten queries spending the most time, in seconds per second, as normalized text'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'topk(10, sum by (product, service, queryid) (rate(pg_stat_statements_seconds_total{product=~"$product", service=~"$service"}[5m])) * on (product, service, queryid) group_left (query) max by (product, service, queryid, query) (pg_stat_statements_query_id{product=~"$product", service=~"$service"}))'
+                seriesNameFormat: '{{service}}: {{query}}'
+  layouts:
+  - kind: Grid
+    spec:
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/connections'
+      - x: 12
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/connection_states'
+      - x: 0
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/transactions'
+      - x: 12
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/locks'
+      - x: 0
+        y: 16
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/longest_transaction'
+      - x: 12
+        y: 16
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/size'
+      - x: 0
+        y: 24
+        width: 24
+        height: 8
+        content:
+          $ref: '#/spec/panels/slow_queries'

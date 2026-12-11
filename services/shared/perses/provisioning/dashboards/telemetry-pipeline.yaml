@@ -1,0 +1,477 @@
+kind: Dashboard
+metadata:
+  name: telemetry-pipeline
+  project: observability
+spec:
+  display:
+    name: Telemetry pipeline
+  duration: 1h
+  refreshInterval: 1m
+  variables:
+  - kind: ListVariable
+    spec:
+      name: product
+      display:
+        name: Product
+      allowMultiple: false
+      allowAllValue: true
+      customAllValue: .*
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          labelName: product
+  panels:
+    received:
+      kind: Panel
+      spec:
+        display:
+          name: Received per second
+          description: Data the Collector accepted from the services
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: counts/sec
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum(rate({product=~"$product", __name__=~"otelcol_receiver_accepted_spans(_total)?",job="otel-collector"}[5m]))'
+                seriesNameFormat: 'spans'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum(rate({product=~"$product", __name__=~"otelcol_receiver_accepted_metric_points(_total)?",job="otel-collector"}[5m]))'
+                seriesNameFormat: 'metric points'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum(rate({product=~"$product", __name__=~"otelcol_receiver_accepted_log_records(_total)?",job="otel-collector"}[5m]))'
+                seriesNameFormat: 'log records'
+    refused:
+      kind: Panel
+      spec:
+        display:
+          name: Refused per second
+          description: Data the Collector or Jaeger refused or failed to receive; senders drop it
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: counts/sec
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job) (rate({product=~"$product", __name__=~"otelcol_receiver_refused_spans(_total)?"}[5m])) + sum by (job) (rate({product=~"$product", __name__=~"otelcol_receiver_failed_spans(_total)?"}[5m]))'
+                seriesNameFormat: '{{job}} spans'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job) (rate({product=~"$product", __name__=~"otelcol_receiver_refused_metric_points(_total)?"}[5m])) + sum by (job) (rate({product=~"$product", __name__=~"otelcol_receiver_failed_metric_points(_total)?"}[5m]))'
+                seriesNameFormat: '{{job}} metric points'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job) (rate({product=~"$product", __name__=~"otelcol_receiver_refused_log_records(_total)?"}[5m])) + sum by (job) (rate({product=~"$product", __name__=~"otelcol_receiver_failed_log_records(_total)?"}[5m]))'
+                seriesNameFormat: '{{job}} log records'
+    sent:
+      kind: Panel
+      spec:
+        display:
+          name: Sent per second
+          description: Data each exporter delivered
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: counts/sec
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_sent_spans(_total)?"}[5m]))'
+                seriesNameFormat: '{{job}} {{exporter}}'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_sent_metric_points(_total)?"}[5m]))'
+                seriesNameFormat: '{{job}} {{exporter}}'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_sent_log_records(_total)?"}[5m]))'
+                seriesNameFormat: '{{job}} {{exporter}}'
+    dropped:
+      kind: Panel
+      spec:
+        display:
+          name: Dropped per second
+          description: Data an exporter gave up on after retrying for a minute or turned away with a full queue, and spans Jaeger failed to write to its store
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: counts/sec
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: '(sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_send_failed_spans(_total)?"}[5m])) or 0 * sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_sent_spans(_total)?"}[5m]))) + (sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_enqueue_failed_spans(_total)?"}[5m])) or 0 * sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_sent_spans(_total)?"}[5m])))'
+                seriesNameFormat: '{{job}} {{exporter}}'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: '(sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_send_failed_metric_points(_total)?"}[5m])) or 0 * sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_sent_metric_points(_total)?"}[5m]))) + (sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_enqueue_failed_metric_points(_total)?"}[5m])) or 0 * sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_sent_metric_points(_total)?"}[5m])))'
+                seriesNameFormat: '{{job}} {{exporter}}'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: '(sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_send_failed_log_records(_total)?"}[5m])) or 0 * sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_sent_log_records(_total)?"}[5m]))) + (sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_enqueue_failed_log_records(_total)?"}[5m])) or 0 * sum by (job, exporter) (rate({product=~"$product", __name__=~"otelcol_exporter_sent_log_records(_total)?"}[5m])))'
+                seriesNameFormat: '{{job}} {{exporter}}'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'label_replace(sum by (job) (rate({product=~"$product", __name__=~"jaeger_storage_bulk_index_errors(_total)?"}[5m])), "exporter", "jaeger_storage_exporter", "", "")'
+                seriesNameFormat: '{{job}} {{exporter}} (store writes)'
+    queue:
+      kind: Panel
+      spec:
+        display:
+          name: Queue fill
+          description: Share of each exporter's sending queue in use
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: percent-decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max by (job, exporter) (otelcol_exporter_queue_size{product=~"$product"} / otelcol_exporter_queue_capacity{product=~"$product"})'
+                seriesNameFormat: '{{job}} {{exporter}}'
+    up:
+      kind: Panel
+      spec:
+        display:
+          name: Up
+          description: 1 while Prometheus can scrape the service, 0 when it can't
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'up{product=~"$product", job=~"otel-collector|jaeger|prometheus"}'
+                seriesNameFormat: '{{job}}'
+    collector_memory:
+      kind: Panel
+      spec:
+        display:
+          name: Collector memory
+          description: Heap in use, which the memory limiter compares with its limit, and the process's resident memory
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: bytes
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'otelcol_process_runtime_heap_alloc_bytes{product=~"$product", job="otel-collector"}'
+                seriesNameFormat: 'heap in use'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'otelcol_process_memory_rss{product=~"$product", job="otel-collector"}'
+                seriesNameFormat: 'resident'
+    prometheus_samples:
+      kind: Panel
+      spec:
+        display:
+          name: Prometheus samples stored per second
+          description: Samples Prometheus appended to its database
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: counts/sec
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'rate(prometheus_tsdb_head_samples_appended_total{product=~"$product", job="prometheus"}[5m])'
+                seriesNameFormat: '{{type}}'
+    prometheus_errors:
+      kind: Panel
+      spec:
+        display:
+          name: Prometheus errors per second
+          description: Rule evaluations that failed, and alerts that didn't reach Alertmanager
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: counts/sec
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum(rate(prometheus_rule_evaluation_failures_total{product=~"$product", job="prometheus"}[5m]))'
+                seriesNameFormat: 'rule evaluation failures'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum(rate(prometheus_notifications_errors_total{product=~"$product", job="prometheus"}[5m])) + sum(rate(prometheus_notifications_dropped_total{product=~"$product", job="prometheus"}[5m]))'
+                seriesNameFormat: 'alert notification errors'
+    opensearch_status:
+      kind: Panel
+      spec:
+        display:
+          name: OpenSearch cluster status
+          description: 0 green, 1 yellow, 2 red; and whether the exporter reaches OpenSearch (1) or not (0)
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max(elasticsearch_cluster_health_status{product=~"$product", color="yellow"}) + 2 * max(elasticsearch_cluster_health_status{product=~"$product", color="red"})'
+                seriesNameFormat: 'status'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max(elasticsearch_scrape_success{product=~"$product", collector="cluster-info"})'
+                seriesNameFormat: 'reachable'
+    opensearch_disk:
+      kind: Panel
+      spec:
+        display:
+          name: OpenSearch disk used
+          description: Share of the data disk used, as OpenSearch counts it; at the flood stage every index becomes read-only
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: percent-decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max(1 - elasticsearch_filesystem_data_available_bytes{product=~"$product"} / elasticsearch_filesystem_data_size_bytes{product=~"$product"})'
+                seriesNameFormat: 'used'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max(elasticsearch_clustersettings_allocation_watermark_high_ratio{product=~"$product"})'
+                seriesNameFormat: 'high watermark'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max(elasticsearch_clustersettings_allocation_watermark_flood_stage_ratio{product=~"$product"})'
+                seriesNameFormat: 'flood stage'
+    opensearch_heap:
+      kind: Panel
+      spec:
+        display:
+          name: OpenSearch JVM heap
+          description: Heap in use, against the most the JVM may use
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: bytes
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max(elasticsearch_jvm_memory_used_bytes{product=~"$product", area="heap"})'
+                seriesNameFormat: 'used'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max(elasticsearch_jvm_memory_max_bytes{product=~"$product", area="heap"})'
+                seriesNameFormat: 'max'
+    opensearch_housekeeping:
+      kind: Panel
+      spec:
+        display:
+          name: Since housekeeping last succeeded
+          description: Time since the retention job's latest successful pass; it runs hourly
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: seconds
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'time() - max(max_over_time(opensearch_housekeeping_last_success_timestamp_seconds{product=~"$product"}[30d]))'
+                seriesNameFormat: 'since last success'
+  layouts:
+  - kind: Grid
+    spec:
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/received'
+      - x: 12
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/refused'
+      - x: 0
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/sent'
+      - x: 12
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/dropped'
+      - x: 0
+        y: 16
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/queue'
+      - x: 12
+        y: 16
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/up'
+      - x: 0
+        y: 24
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/collector_memory'
+      - x: 12
+        y: 24
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/prometheus_samples'
+      - x: 0
+        y: 32
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/prometheus_errors'
+  - kind: Grid
+    spec:
+      display:
+        title: OpenSearch
+        collapse:
+          open: true
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/opensearch_status'
+      - x: 12
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/opensearch_disk'
+      - x: 0
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/opensearch_heap'
+      - x: 12
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/opensearch_housekeeping'

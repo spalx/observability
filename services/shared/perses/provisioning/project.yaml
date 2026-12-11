@@ -1,0 +1,6 @@
+kind: Project
+metadata:
+  name: observability
+spec:
+  display:
+    name: Observability
