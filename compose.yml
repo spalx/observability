@@ -1,0 +1,35 @@
+# Docker keeps at most three 50 MB files of a container's output, then deletes the oldest, so logs can't fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 50m
+    max-file: "3"
+
+services:
+  jaeger:
+    logging: *logging
+    mem_limit: 512m
+    image: jaegertracing/jaeger:2.23.0
+    command: ["--config", "/etc/jaeger/config.yaml"]
+    environment:
+      # Jaeger traces itself, sending to localhost:4317, unless its own sampler is off.
+      - OTEL_TRACES_SAMPLER=always_off
+    volumes:
+      - ./config.yaml:/etc/jaeger/config.yaml:ro
+    # The UI on the host's loopback only: reach it through an SSH tunnel.
+    ports:
+      - 127.0.0.1:16686:16686
+    networks:
+      - jaeger-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+    restart: unless-stopped
+
+networks:
+  jaeger-network:
+    driver: bridge
