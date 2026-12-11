@@ -18,6 +18,8 @@ scrape_config_files:
 rule_files:
   - /etc/prometheus/rules/alerts.yml
   - /etc/prometheus/rules-central/*.yml
+  # This server's products' own rules, from the untracked env/prometheus/rules.d/.
+  - /etc/prometheus/rules.d/*.yml
 
 alerting:
   alertmanagers:

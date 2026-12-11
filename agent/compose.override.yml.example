@@ -1,0 +1,16 @@
+# A host's own additions to the agent, loaded by Docker Compose with compose.yml: copy to compose.override.yml (never
+# tracked) and keep what this host needs. Without it, the agent runs on its own config and the product's network.
+services:
+  agent:
+    # The agent's config, then this host's extra.yaml.
+    command: ["--config=/etc/otelcol-contrib/config.yaml", "--config=/etc/otelcol-contrib/extra.yaml"]
+    volumes:
+      - ./extra.yaml:/etc/otelcol-contrib/extra.yaml:ro
+    # Another network of the product's, where exporters the extra scrape jobs read live.
+    networks:
+      exporters-network: {}
+
+networks:
+  exporters-network:
+    name: exporters-network
+    external: true
