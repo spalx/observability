@@ -14,12 +14,28 @@ jobs:
       - name: Scripts parse
         run: bash -n scripts/*.sh scripts/inc/*.sh
 
+      # No company, product, provider or host names in this repository's own files: everything specific to a deployment
+      # is per machine and untracked. The vendored shared services are checked in their own repositories.
+      - name: Nothing deployment-specific
+        run: |
+          if git grep -nIiE '\b(syc|hoam|q[-_ ]?mobile|simtoisrael|tranzila|cel4u|pelephone|cellcom|israel)\b|ENG-[0-9]+' \
+            -- . ':!services/shared/' ':!.github/workflows/ci.yml'; then
+            echo "Remove the names above: this repository must stay deployment-neutral" >&2
+            exit 1
+          fi
+
+      - name: Generate for two products
+        run: |
+          echo 'PRODUCTS="alpha beta"' > env/.env
+          scripts/generate.sh
+
       - name: Prometheus config and rules
         run: |
           docker run --rm --entrypoint promtool \
             -v "$PWD/infra/docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
             -v "$PWD/services/shared/prometheus/rules:/etc/prometheus/rules:ro" \
             -v "$PWD/infra/docker/prometheus/rules:/etc/prometheus/rules-central:ro" \
+            -v "$PWD/generated/prometheus/scrape.d:/etc/prometheus/scrape.d:ro" \
             prom/prometheus:v3.16.0 check config /etc/prometheus/prometheus.yml
           docker run --rm --entrypoint promtool -w /r -v "$PWD/services/shared/prometheus/rules:/r:ro" \
             prom/prometheus:v3.16.0 test rules alerts.test.yml
@@ -29,7 +45,9 @@ jobs:
           docker run --rm \
             -v "$PWD/services/shared/otel-collector/config.yaml:/c/config.yaml:ro" \
             -v "$PWD/infra/docker/otel-collector/central.yaml:/c/central.yaml:ro" \
-            otel/opentelemetry-collector-contrib:0.166.0 validate --config=/c/config.yaml --config=/c/central.yaml
+            -v "$PWD/generated/otel-collector/products.yaml:/c/products.yaml:ro" \
+            otel/opentelemetry-collector-contrib:0.166.0 validate \
+              --config=/c/config.yaml --config=/c/central.yaml --config=/c/products.yaml
           docker build -q -t agent-ci agent
           docker run --rm -e HOST_NAME=ci -e TELEMETRY_ENDPOINT=https://telemetry.example.com -e TELEMETRY_TOKEN=ci \
             agent-ci validate --config=/etc/otelcol-contrib/config.yaml
@@ -37,7 +55,7 @@ jobs:
       - name: Proxy config
         run: |
           # Real-length tokens, as production's are: their map keys must fit nginx's hash buckets.
-          sed "s/replace-with-the-hoam-token/$(openssl rand -hex 32)/" \
+          sed "s/replace-with-the-alpha-token/$(openssl rand -hex 32)/" \
             services/core/reverse-proxy/tokens.conf.example > /tmp/tokens.conf
           mkdir -p /tmp/le/live/telemetry
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=ci" \

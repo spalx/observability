@@ -1,20 +1,47 @@
 # observability
 
-The central observability server. Every product's hosts push their logs, traces and metrics here, and this server
-alerts on them. Each product is told apart by the `product` label, which comes from the token it pushes with.
+A central observability server for several products. Each product's hosts push their logs, traces and metrics to it,
+and it stores them per product, alerts on them, and shows them on dashboards. A product is told apart by the `product`
+label, which comes from the token it pushes with, never from what it sends.
+
+It assembles [`spalx/otel-collector`](https://github.com/spalx/otel-collector),
+[`spalx/opensearch`](https://github.com/spalx/opensearch), [`spalx/jaeger`](https://github.com/spalx/jaeger),
+[`spalx/prometheus`](https://github.com/spalx/prometheus) and [`spalx/perses`](https://github.com/spalx/perses), vendored
+as git subtrees, with what a server for several products needs on top.
 
 | Piece | Where | What it does |
 |---|---|---|
-| reverse-proxy | `services/core/reverse-proxy/` | nginx on 443, with a Let's Encrypt certificate that a certbot service beside it renews. Port 80 answers only Let's Encrypt's challenge. It accepts `POST /v1/{traces,metrics,logs}` only with a product's token, and passes the push to the Collector with the product's name. `/healthz` is for the uptime monitor |
-| otel-collector | `services/shared/`, plus `infra/docker/otel-collector/central.yaml` | It labels each push with its product and masks personal data in logs and spans. It routes each product's logs to its own index and its traces to its own Jaeger, and sends all metrics to Prometheus |
-| opensearch | `services/shared/` | Logs in `otel-logs-<product>-*` and traces in `<product>-jaeger-*`, with retention groups per product set in `infra/docker/opensearch/compose.yml` |
-| jaeger-&lt;product&gt; | `infra/docker/jaeger/` | One Jaeger per product, with its own index prefix and UI port |
-| prometheus | `services/shared/`, plus `infra/docker/prometheus/` | Every product's metrics, labelled `product`. Kept 30 days or 30 GB, shared by all products. It also runs Alertmanager, node-exporter and cAdvisor for this server |
+| reverse-proxy | `services/core/reverse-proxy/` | nginx on 443, with a Let's Encrypt certificate that a certbot service beside it renews; port 80 answers only Let's Encrypt's challenge. It accepts `POST /v1/{traces,metrics,logs}` only with a product's token, and passes the push on with the product's name. `/healthz` is for an uptime check |
+| otel-collector | `services/shared/`, plus `infra/docker/otel-collector/` | Labels each push with its product, masks personal data in logs and spans, routes each product's logs to its own indices and its traces to its own Jaeger, and sends all metrics to Prometheus |
+| opensearch | `services/shared/`, plus `infra/docker/opensearch/` | Logs in `otel-logs-<product>-*` and traces in `<product>-jaeger-*`, with retention groups per product. A log's attributes are one `flat_object` field, so no line is refused for giving an attribute another type |
+| jaeger-&lt;product&gt; | generated | One Jaeger per product, with its own index prefix and UI port |
+| prometheus | `services/shared/`, plus `infra/docker/prometheus/` | Every product's metrics, labelled `product`, kept 30 days or 30 GB, shared by all products. Alertmanager, node-exporter and cAdvisor for this server too |
 | perses | `services/shared/` | Dashboards, with a Product picker |
-| agent | `agent/` | Runs on each product host. Not started here |
+| agent | `agent/` | Runs on each product host; not started here |
 
-Shared services are vendored from `spalx/*` and changed only in qmobile-mono, which publishes them. Run
-`scripts/update-subtrees.sh` to pull them in.
+## Products
+
+The products this server receives are one list, `PRODUCTS` in `env/.env` (see `env/.env.example`).
+`scripts/generate.sh` writes each product's configuration into `generated/` from it:
+
+- the Collector's routes, exporters and pipelines for the product;
+- the product's Jaeger, with its own index prefix and UI port on the host's loopback: 16686 for the first product in
+  the list, 16687 for the second, and so on;
+- the product's retention groups: logs 14 days or 15 GiB, traces 7 days or 10 GiB;
+- the Jaeger's scrape target.
+
+The run scripts generate it first; `generated/` is never edited by hand.
+
+**Adding a product:**
+
+1. Add its name to the end of `PRODUCTS`. A name is lowercase letters, digits and hyphens, and adding at the end keeps
+   the other products' UI ports.
+2. Add its token to `env/reverse-proxy/tokens.conf`, one line per product. Generate it with `openssl rand -hex 32`.
+3. Run `scripts/run-all.sh prod`.
+4. Run the agent on the product's hosts with the same token.
+
+A run refuses to start while a product has no token, a token names a product not in the list, two products share a
+token, or (in production) a token is still the example's.
 
 ## Running the server
 
@@ -24,82 +51,69 @@ scripts/run-service.sh <service> # one service
 ```
 
 Before anything starts, a run checks the following, and changes nothing if one fails:
+
+- `PRODUCTS` and the tokens, as above.
 - Every service with a `.env.example` has `env/<service>/.env`.
-- The data directories are set correctly in prod.
-- `env/reverse-proxy/tokens.conf` exists. In prod, it holds no example token, and no two products share a token.
-- In prod, the endpoint's certificate has been issued. Dev puts a self-signed one in its place.
+- In production, each data directory set in an env file exists and is owned by the container's user.
+- In production, the endpoint's certificate has been issued. Dev puts a self-signed one in its place.
 
 Untracked, per machine:
 
 | File | Holds |
 |---|---|
-| `env/prometheus/.env` | SMTP, the alert email address, Telegram, the uptime monitor's heartbeat URL and token, and `PROMETHEUS_DATA_DIR` and `ALERTMANAGER_DATA_DIR` |
+| `env/.env` | `PRODUCTS` |
+| `env/prometheus/.env` | Alertmanager's SMTP settings and recipient, Telegram, the uptime check's heartbeat URL and token, and the data directories `PROMETHEUS_DATA_DIR` and `ALERTMANAGER_DATA_DIR` |
 | `env/opensearch/.env` | `OPENSEARCH_DATA_DIR` |
-| `env/reverse-proxy/tokens.conf` | One `"Bearer <token>" <product>;` line per product, from `tokens.conf.example` |
+| `env/reverse-proxy/tokens.conf` | One `"Bearer <token>" <product>;` line per product |
 
-On the server, the data directories are on the volume:
-- `opensearch/`, owned by uid 1000;
-- `prometheus/` and `alertmanager/`, owned by uid 65534.
+Data directories on a volume of their own: `opensearch/` owned by uid 1000, `prometheus/` and `alertmanager/` by uid
+65534.
+
+Config files are mounted one file at a time, so after `git pull` changes one, recreate the container that mounts it
+(`docker compose -f <files> up -d --force-recreate <service>`).
 
 ## The endpoint's certificate
 
-The host name is `telemetry.syc.co.il`, an A record at Wix (the zone's DNS host) pointing at the server. The proxy
-serves a Let's Encrypt certificate:
+Point a DNS A record for the endpoint's host name, say `telemetry.example.com`, at the server; ports 80 and 443 must
+be open.
 
-1. **Issue it once,** before the proxy first starts. Ports 80 and 443 must be open in ufw. The script answers the
-   challenge on port 80 itself, registers without an email address, and accepts Let's Encrypt's terms:
+1. **Issue it once,** before the proxy first starts. The script answers the challenge on port 80 itself, registers
+   without an email address, and accepts Let's Encrypt's terms:
 
    ```sh
-   scripts/issue-certificate.sh telemetry.syc.co.il
+   scripts/issue-certificate.sh telemetry.example.com
    ```
 
 2. **Renewal is automatic.** The `certbot` service renews it through the proxy's port 80 once it is within 30 days
-   of expiry, trying twice a day. nginx reloads every 12 hours, so the new certificate is in use within that time.
-   The uptime monitor alerts if the certificate nears expiry anyway.
+   of expiry, trying twice a day, and nginx reloads every 12 hours.
 
 Both live in the Docker volume `observability-letsencrypt`.
 
 ## Opening the UIs
 
-They listen on the server's loopback only. Open them with one tunnel:
+They listen on the server's loopback only; open them over an SSH tunnel:
 
 ```sh
-ssh -N -L 18080:127.0.0.1:8080 -L 15601:127.0.0.1:5601 -L 26686:127.0.0.1:16686 root@<server>
+ssh -N -L 18080:127.0.0.1:8080 -L 15601:127.0.0.1:5601 -L 26686:127.0.0.1:16686 <user>@<server>
 ```
 
-| UI | Local port | Server port |
-|---|---|---|
-| Perses | 18080 | 8080 |
-| OpenSearch Dashboards | 15601 | 5601 |
-| Jaeger, Hoam | 26686 | 16686 |
-
-In OpenSearch Dashboards, filter logs by `resource.product`. A log's attributes are one `flat_object` field, so a product can log one attribute with different types without losing lines. Search them by their dotted path, such as `attributes.candidate`. They can't be aggregated or compared as numbers; metrics belong in Prometheus. In Perses, pick the product first.
+Perses is then at `localhost:18080`, OpenSearch Dashboards at `localhost:15601`, and the first product's Jaeger at
+`localhost:26686` (the next products' at 16687, 16688, ... on the server). In Dashboards, filter logs by
+`resource.product`, and search a log's attributes by their dotted path, such as `attributes.order_id`. They can't be
+aggregated or compared as numbers; metrics belong in Prometheus.
 
 ## Running the agent on a product host
 
-1. Clone this repo to `/home/observability`.
-2. Copy `agent/.env.example` to `agent/.env` and fill in:
-   - the endpoint;
-   - the product's token (the same as in the server's `tokens.conf`);
-   - `HOST_NAME`, which names the host in alerts and dashboards;
-   - `AGENT_NETWORK`, the product's Docker network.
+1. Clone this repository on the host.
+2. Copy `agent/.env.example` to `agent/.env` and set the endpoint, the product's token, `HOST_NAME` (how the host is
+   named in alerts and dashboards) and `AGENT_NETWORK` (the product's Docker network).
 3. Run `docker compose up -d --build --wait` in `agent/`.
 
-On the product's network, the agent is `otel-collector`. The product's services send OTLP to
-`http://otel-collector:4318`, and its other containers log through Docker's `fluentd` driver to
-`127.0.0.1:24224` with `fluentd-async`. While the server is unreachable, the agent queues data on disk, up to 1 GB
-and for up to 2 hours, then sends it in order.
+On the product's network the agent is `otel-collector`: the product's services send OTLP to
+`http://otel-collector:4318`, and its other containers log through Docker's `fluentd` driver to `127.0.0.1:24224` with
+`fluentd-async`. While the server is unreachable, the agent queues on disk, up to 1 GB and 2 hours, and sends in order
+once it answers.
 
-## Adding a product
+## Updating the shared services
 
-1. **Token:** `openssl rand -hex 32`. Add a line for it in `env/reverse-proxy/tokens.conf` and in the example, then
-   restart the proxy.
-2. **Collector:** in `infra/docker/otel-collector/central.yaml`, add:
-   - a route in `routing/logs` and in `routing/traces`;
-   - the `opensearch/<product>` and `otlphttp/jaeger-<product>` exporters;
-   - the `logs/<product>` and `traces/<product>` pipelines.
-3. **Jaeger:** add a `jaeger-<product>` service in `infra/docker/jaeger/compose.yml`, with its own `<product>.yaml`
-   (`index_prefix`) and its own loopback UI port. Add its scrape target to `infra/docker/prometheus/prometheus.yml`.
-4. **Retention:** add the product's two retention groups in `infra/docker/opensearch/compose.yml`.
-5. **Docs:** add the UI port to the table above.
-6. **Agent:** run it on the product's hosts.
+`scripts/update-subtrees.sh` pulls each from its repository. They are changed there, never here.

@@ -1,7 +1,7 @@
 # telemetry-intake Specification
 
 ## Purpose
-TBD - created by archiving change eng-1204-central-observability-server. Update Purpose after archive.
+One HTTPS endpoint receives every product's telemetry, accepts only a product's token, and labels what it accepts with that product.
 
 ## Requirements
 
@@ -34,8 +34,8 @@ overwritten. The tokens SHALL live only in the server's untracked configuration 
 - **THEN** it is refused with `401`, and nothing reaches Prometheus, Jaeger or OpenSearch
 
 #### Scenario: A sender claims another product
-- **WHEN** Hoam's agent pushes a metric whose resource says `product=qmobile`
-- **THEN** Prometheus stores it with `product="hoam"`
+- **WHEN** alpha's agent pushes a metric whose resource says `product=beta`
+- **THEN** Prometheus stores it with `product="alpha"`
 
 ### Requirement: The server refuses to start with an example token
 A production run SHALL refuse to start anything while the token configuration still holds the example token or holds

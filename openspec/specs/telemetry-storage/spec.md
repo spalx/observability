@@ -1,7 +1,7 @@
 # telemetry-storage Specification
 
 ## Purpose
-TBD - created by archiving change eng-1204-central-observability-server. Update Purpose after archive.
+Each product's logs and traces are kept apart, masked, with retention per product; metrics carry their product.
 
 ## Requirements
 
@@ -12,9 +12,9 @@ query strings are cut, and access log lines that aren't JSON are dropped. Each p
 until they reach 15 GiB, and then the product's oldest indices are deleted first. Reaching one product's cap SHALL never
 delete another product's indices.
 
-#### Scenario: A Hoam log line holding an email address
-- **WHEN** a Hoam service logs a line holding an email address
-- **THEN** it is stored in `otel-logs-hoam-<today>` with `[EMAIL]` in place of the address
+#### Scenario: An alpha log line holding an email address
+- **WHEN** an alpha service logs a line holding an email address
+- **THEN** it is stored in `otel-logs-alpha-<today>` with `[EMAIL]` in place of the address
 
 #### Scenario: One product fills its cap
 - **WHEN** one product's logs pass 15 GiB
@@ -26,17 +26,17 @@ Each product SHALL have its own Jaeger, which stores its traces under the produc
 Collector does before sending them. Each product's traces SHALL be kept 7 days, or until they reach 10 GiB, without
 deleting another product's traces.
 
-#### Scenario: A Hoam trace
-- **WHEN** a Hoam service sends a span whose URL holds a query string
-- **THEN** Hoam's Jaeger shows the span without the query string, and no other product's Jaeger shows it
+#### Scenario: An alpha trace
+- **WHEN** an alpha service sends a span whose URL holds a query string
+- **THEN** alpha's Jaeger shows the span without the query string, and no other product's Jaeger shows it
 
 ### Requirement: Metrics carry their product and are kept 30 days
 Prometheus SHALL store every pushed metric with its `product` label. Metrics SHALL be kept 30 days. The total SHALL
 also be capped at 30 GB, a limit every product shares, and an alert SHALL fire before that cap is reached.
 
-#### Scenario: A Hoam host metric
-- **WHEN** Hoam's agent pushes `node_filesystem_avail_bytes` from the host it calls `hoam-prod`
-- **THEN** Prometheus has `node_filesystem_avail_bytes{product="hoam", instance="hoam-prod"}`
+#### Scenario: An alpha host metric
+- **WHEN** alpha's agent pushes `node_filesystem_avail_bytes` from the host it calls `alpha-prod`
+- **THEN** Prometheus has `node_filesystem_avail_bytes{product="alpha", instance="alpha-prod"}`
 
 ### Requirement: The server's data lives on its volume
 OpenSearch, Prometheus and Alertmanager SHALL keep their data in directories on the server's attached volume, not on

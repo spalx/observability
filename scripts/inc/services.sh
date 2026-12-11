@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 
-# Shared services, vendored as git subtrees from their standalone repositories and changed only there (they are
-# developed in qmobile-mono). Started in this order, before the core services.
+# Shared services, vendored as git subtrees from their standalone repositories and changed only there. Started in this order, before the core services.
 SHARED_SERVICES=(
   prometheus
   perses

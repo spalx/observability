@@ -6,6 +6,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 source scripts/inc/products.sh
 
+read_products >/dev/null
 mapfile -t PRODUCT_LIST < <(read_products)
 
 rm -rf generated
