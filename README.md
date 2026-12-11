@@ -43,6 +43,22 @@ The run scripts generate it first; `generated/` is never edited by hand.
 A run refuses to start while a product has no token, a token names a product not in the list, two products share a
 token, or (in production) a token is still the example's.
 
+## Masking
+
+The Collector masks personal data and secrets in logs and spans with the shared rules: generic keys, emails, card
+numbers and passport-like path segments. A server whose products' data needs more adds it, per machine and untracked:
+
+- `OTEL_MASK_EXTRA_KEYS` in `env/.env`: field names, as alternatives each starting with `|` and without backslashes,
+  such as `|order_?secret|vin`. They are appended to every shared key list, so they're masked in JSON in log messages
+  and span attributes, in logged fields, and as route parameters in span paths (`_?` matches snake_case and
+  camelCase).
+- `env/otel-collector/masking.yaml`, copied from its example: value patterns, such as the products' phone number
+  formats, as statements for `transform/mask-stack` and `blocked_values` for `redaction/stack`. It is merged over the
+  shared config, after the shared masking.
+
+`scripts/generate.sh` passes both to the Collector through `generated/otel-collector/compose.yml`. After changing
+either, run `scripts/run-service.sh otel-collector prod`, and recreate the container if only `masking.yaml` changed.
+
 ## Running the server
 
 ```sh
@@ -61,7 +77,8 @@ Untracked, per machine:
 
 | File | Holds |
 |---|---|
-| `env/.env` | `PRODUCTS` |
+| `env/.env` | `PRODUCTS`, and `OTEL_MASK_EXTRA_KEYS` |
+| `env/otel-collector/masking.yaml` | The Collector's own value patterns (optional) |
 | `env/prometheus/.env` | Alertmanager's SMTP settings and recipient, Telegram, the uptime check's heartbeat URL and token, and the data directories `PROMETHEUS_DATA_DIR` and `ALERTMANAGER_DATA_DIR` |
 | `env/opensearch/.env` | `OPENSEARCH_DATA_DIR` |
 | `env/reverse-proxy/tokens.conf` | One `"Bearer <token>" <product>;` line per product |

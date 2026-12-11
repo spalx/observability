@@ -73,6 +73,28 @@ YAML
   done
 } > generated/otel-collector/products.yaml
 
+# The Collector's masking of this server's own: OTEL_MASK_EXTRA_KEYS from env/.env, appended to the shared key lists,
+# and env/otel-collector/masking.yaml, merged over the shared config as its stack.yaml. Without them, only the shared
+# rules apply.
+mask_keys="$(sed -n 's/^OTEL_MASK_EXTRA_KEYS=//p' env/.env | tail -n 1)"
+mask_keys="${mask_keys#[\"\']}"
+mask_keys="${mask_keys%[\"\']}"
+if [[ -n "$mask_keys" && ! "$mask_keys" =~ ^\|[^\\\$\'\"]+$ ]]; then
+  echo "Error: OTEL_MASK_EXTRA_KEYS in env/.env must be alternatives each starting with \"|\", with no backslash, \"\$\" or quote" >&2
+  exit 1
+fi
+{
+  echo "# Written by scripts/generate.sh from env/.env and env/otel-collector/masking.yaml."
+  echo "services:"
+  echo "  otel-collector:"
+  echo "    environment:"
+  echo "      OTEL_MASK_EXTRA_KEYS: '$mask_keys'"
+  if [[ -f env/otel-collector/masking.yaml ]]; then
+    echo "    volumes:"
+    echo "      - ../../../env/otel-collector/masking.yaml:/etc/otelcol-contrib/stack.yaml:ro"
+  fi
+} > generated/otel-collector/compose.yml
+
 # One Jaeger per product, extending the vendored one, its UI on the host's loopback at 16686, 16687, ...
 {
   echo "# Written by scripts/generate.sh from PRODUCTS in env/.env."

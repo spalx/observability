@@ -46,8 +46,17 @@ jobs:
             -v "$PWD/services/shared/otel-collector/config.yaml:/c/config.yaml:ro" \
             -v "$PWD/infra/docker/otel-collector/central.yaml:/c/central.yaml:ro" \
             -v "$PWD/generated/otel-collector/products.yaml:/c/products.yaml:ro" \
+            -v "$PWD/services/shared/otel-collector/stack.yaml:/c/stack.yaml:ro" \
             otel/opentelemetry-collector-contrib:0.166.0 validate \
-              --config=/c/config.yaml --config=/c/central.yaml --config=/c/products.yaml
+              --config=/c/config.yaml --config=/c/central.yaml --config=/c/products.yaml --config=/c/stack.yaml
+          # With the example's extra keys and value patterns.
+          docker run --rm -e OTEL_MASK_EXTRA_KEYS='|order_?secret' \
+            -v "$PWD/services/shared/otel-collector/config.yaml:/c/config.yaml:ro" \
+            -v "$PWD/infra/docker/otel-collector/central.yaml:/c/central.yaml:ro" \
+            -v "$PWD/generated/otel-collector/products.yaml:/c/products.yaml:ro" \
+            -v "$PWD/env/otel-collector/masking.yaml.example:/c/stack.yaml:ro" \
+            otel/opentelemetry-collector-contrib:0.166.0 validate \
+              --config=/c/config.yaml --config=/c/central.yaml --config=/c/products.yaml --config=/c/stack.yaml
           docker build -q -t agent-ci agent
           docker run --rm -e HOST_NAME=ci -e TELEMETRY_ENDPOINT=https://telemetry.example.com -e TELEMETRY_TOKEN=ci \
             agent-ci validate --config=/etc/otelcol-contrib/config.yaml
@@ -80,6 +89,7 @@ jobs:
           s = json.load(sys.stdin)["services"]["otel-collector"]
           assert "--config=/etc/otelcol-contrib/products.yaml" in s["command"], s["command"]
           assert any(v["target"] == "/etc/otelcol-contrib/products.yaml" for v in s["volumes"]), s["volumes"]
+          assert s["command"][-1] == "--config=/etc/otelcol-contrib/stack.yaml", s["command"]
           '
 
       - name: Compose files

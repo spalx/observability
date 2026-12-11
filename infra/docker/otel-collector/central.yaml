@@ -8,6 +8,9 @@
 #
 # Each product's routes, exporters and pipelines are in generated/otel-collector/products.yaml, merged after this file:
 # scripts/generate.sh writes it from PRODUCTS in env/.env (see README.md).
+#
+# The masking is the shared one plus this server's own: transform/mask-stack and redaction/stack, filled from
+# env/otel-collector/masking.yaml, and OTEL_MASK_EXTRA_KEYS from env/.env (see README.md).
 
 receivers:
   otlp/forwarded:
@@ -69,7 +72,7 @@ service:
     # The products' spans, masked, then routed to their product's Jaeger.
     traces:
       receivers: [otlp/forwarded]
-      processors: [memory_limiter, resource/product, transform/mask-spans, redaction, batch]
+      processors: [memory_limiter, resource/product, transform/mask-spans, transform/mask-stack, redaction, redaction/stack, batch]
       exporters: [routing/traces]
 
     # This server's own OTLP metrics (housekeeping's).
@@ -86,19 +89,19 @@ service:
     # Nothing here sends OTLP logs; kept as the shared pipeline, under this server's own index.
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, resource/observability, transform/mask, redaction, batch]
+      processors: [memory_limiter, resource/observability, transform/mask, transform/mask-stack, redaction, redaction/stack, batch]
       exporters: [opensearch/observability]
     # The products' logs, OTLP from their services and their containers' Docker logs through their agents: named,
     # filtered and masked as the shared forwarded logs, then routed to their product's index. The edge request counts
     # come from their reverse proxies' access logs.
     logs/forwarded:
       receivers: [otlp/forwarded]
-      processors: [memory_limiter, resource/product, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, redaction, batch]
+      processors: [memory_limiter, resource/product, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, transform/mask-stack, redaction, redaction/stack, batch]
       exporters: [routing/logs, signal_to_metrics]
     # This server's own containers' Docker logs.
     logs/local:
       receivers: [fluent_forward]
-      processors: [memory_limiter, resource/observability, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, redaction, batch]
+      processors: [memory_limiter, resource/observability, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, transform/mask-stack, redaction, redaction/stack, batch]
       exporters: [routing/logs]
     logs/observability:
       receivers: [routing/logs]

@@ -1,11 +1,13 @@
 services:
   otel-collector:
     # The shared config, then this server's, then each product's routes from scripts/generate.sh: pushes from every
-    # product's agent, labelled and routed by product.
+    # product's agent, labelled and routed by product. Last, this server's own masking: the image's empty stack.yaml,
+    # or env/otel-collector/masking.yaml mounted over it by generated/otel-collector/compose.yml.
     command:
       - --config=/etc/otelcol-contrib/config.yaml
       - --config=/etc/otelcol-contrib/central.yaml
       - --config=/etc/otelcol-contrib/products.yaml
+      - --config=/etc/otelcol-contrib/stack.yaml
     volumes:
       - ../../../infra/docker/otel-collector/central.yaml:/etc/otelcol-contrib/central.yaml:ro
       - ../../../generated/otel-collector/products.yaml:/etc/otelcol-contrib/products.yaml:ro
