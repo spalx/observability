@@ -1,0 +1,51 @@
+service:
+  # Its own metrics, for Prometheus to scrape: received, refused, sent, failed and queued, per signal and exporter.
+  telemetry:
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+  extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [jaeger_storage_exporter]
+
+extensions:
+  healthcheckv2:
+    use_v2: true
+    http:
+      # Only the container itself can reach it.
+      endpoint: 127.0.0.1:13133
+  jaeger_query:
+    storage:
+      traces: opensearch
+    http:
+      endpoint: 0.0.0.0:16686
+  jaeger_storage:
+    backends:
+      opensearch:
+        opensearch:
+          server_urls: [http://opensearch:9200]
+          indices:
+            spans: {date_layout: "2006-01-02", rollover_frequency: day, shards: 1, replicas: 0}
+            services: {date_layout: "2006-01-02", rollover_frequency: day, shards: 1, replicas: 0}
+            dependencies: {date_layout: "2006-01-02", rollover_frequency: day, shards: 1, replicas: 0}
+            sampling: {date_layout: "2006-01-02", rollover_frequency: day, shards: 1, replicas: 0}
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch: {}
+
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: opensearch
