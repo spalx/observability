@@ -1,0 +1,20 @@
+# This server's own masking, merged over the shared Collector config as its stack.yaml: copy to masking.yaml and keep
+# the patterns its products' data needs, such as their countries' phone numbers. Without masking.yaml only the shared
+# rules apply. Lists here replace the shared (empty) ones; regex backslashes are doubled inside the quoted statements.
+processors:
+  transform/mask-stack:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - replace_pattern(body, "\\b\\d{3}-\\d{2}-\\d{4}\\b", "[ID]")
+    trace_statements:
+      - context: spanevent
+        statements:
+          - replace_all_patterns(attributes, "value", "\\b\\d{3}-\\d{2}-\\d{4}\\b", "[ID]")
+  # Logged fields and span attributes.
+  redaction/stack:
+    allow_all_keys: true
+    blocked_values:
+      - "\\b\\d{3}-\\d{2}-\\d{4}\\b"
+    summary: silent

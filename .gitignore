@@ -6,3 +6,4 @@ agent/.env
 services/**/.env
 generated/
 env/.env
+env/otel-collector/masking.yaml
