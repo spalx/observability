@@ -1,0 +1,20 @@
+# A host's own Collector config, merged after the agent's: copy to extra.yaml (never tracked). Maps merge and lists are
+# replaced, so add receivers and pipelines of your own rather than changing the agent's. Everything goes out through
+# the agent's exporter, labelled with the host's product on the server.
+receivers:
+  prometheus/extra:
+    config:
+      scrape_configs:
+        # An exporter beside one of the product's databases.
+        - job_name: postgres
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["orders-db-exporter:9187"]
+              labels: {service: orders}
+
+service:
+  pipelines:
+    metrics/extra:
+      receivers: [prometheus/extra]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp]

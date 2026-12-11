@@ -15,6 +15,8 @@ services:
       - ../../../infra/docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../../../infra/docker/prometheus/rules:/etc/prometheus/rules-central:ro
       - ../../../generated/prometheus/scrape.d:/etc/prometheus/scrape.d:ro
+      # This server's products' own rules: untracked, per machine.
+      - ../../../env/prometheus/rules.d:/etc/prometheus/rules.d:ro
 
 networks:
   observability-network:

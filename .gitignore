@@ -7,3 +7,9 @@ services/**/.env
 generated/
 env/.env
 env/otel-collector/masking.yaml
+agent/compose.override.yml
+agent/extra.yaml
+env/prometheus/rules.d/*
+!env/prometheus/rules.d/.gitkeep
+env/perses/provisioning.d/*
+!env/perses/provisioning.d/.gitkeep

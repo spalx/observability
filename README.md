@@ -83,6 +83,10 @@ Untracked, per machine:
 | `env/opensearch/.env` | `OPENSEARCH_DATA_DIR` |
 | `env/reverse-proxy/tokens.conf` | One `"Bearer <token>" <product>;` line per product |
 
+A product's own alert rules and dashboards go in two untracked folders, loaded besides the shared ones:
+`env/prometheus/rules.d/*.yml` for Prometheus, and `env/perses/provisioning.d/dashboards/` for Perses. Recreate
+Prometheus or Perses after changing them. A product's rules should keep its `product` label, as the shared ones do.
+
 Data directories on a volume of their own: `opensearch/` owned by uid 1000, `prometheus/` and `alertmanager/` by uid
 65534.
 
@@ -125,6 +129,14 @@ aggregated or compared as numbers; metrics belong in Prometheus.
 2. Copy `agent/.env.example` to `agent/.env` and set the endpoint, the product's token, `HOST_NAME` (how the host is
    named in alerts and dashboards) and `AGENT_NETWORK` (the product's Docker network).
 3. Run `docker compose up -d --build --wait` in `agent/`.
+
+A host can add to the agent without changing this repository, in two untracked files beside `.env` (examples are
+tracked):
+
+- `agent/compose.override.yml`, which Docker Compose loads by itself, for further networks of the product's, such as
+  the one its exporters are on;
+- `agent/extra.yaml`, a Collector config merged after the agent's, for further scrape jobs, such as the product's
+  database or queue exporters. Add receivers and pipelines of your own; lists replace, they don't merge.
 
 On the product's network the agent is `otel-collector`: the product's services send OTLP to
 `http://otel-collector:4318`, and its other containers log through Docker's `fluentd` driver to `127.0.0.1:24224` with
