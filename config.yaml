@@ -1,0 +1,302 @@
+# Receives OTLP traces, metrics and logs from the services. Metrics go to Prometheus, traces to Jaeger and logs to
+# OpenSearch. Traces and logs are masked first: span attributes and log lines carry customer data.
+extensions:
+  health_check:
+    # Only the container itself can reach it.
+    endpoint: 127.0.0.1:13133
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+  # Logs a container's Docker logging driver forwards (driver fluentd), such as a reverse proxy's access log. The
+  # stack decides where it is reachable; Docker's daemon connects from the host.
+  fluent_forward:
+    endpoint: 0.0.0.0:24224
+  # OTLP from a host agent on another server: that server's host and container metrics, and its containers' logs as
+  # Docker's fluentd driver sent them there. It has no auth of its own: the stack puts an authenticating proxy in front.
+  otlp/forwarded:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4319
+
+processors:
+  # Refuses data before the container reaches its mem_limit; the services then drop it.
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+    spike_limit_mib: 50
+  batch: {}
+
+  # The connectors below count in deltas; Prometheus accepts only cumulative sums and histograms.
+  delta_to_cumulative: {}
+
+  # An access log (a container labelled logs.access-log=true) in another format than JSON holds the client's address
+  # and user agent where the masking can't find them, so such a line is dropped; the container's own docker logs
+  # still has it. Other containers' text logs are kept.
+  filter/forwarded:
+    error_mode: ignore
+    logs:
+      log_record:
+        - attributes["source"] == "stdout" and attributes["logs.access-log"] == "true" and not IsMatch(body, "^\\{")
+
+  # One batch can hold several containers' lines under one resource; this gives each logging tag its own resource,
+  # so naming the service below can't relabel another container's lines.
+  groupbyattrs/forwarded:
+    keys:
+      - fluent.tag
+
+  # Forwarded logs: named after the container's logging tag, a JSON line's fields made attributes, and every query
+  # string cut, error lines included, before the masking every log gets.
+  transform/forwarded:
+    error_mode: ignore
+    log_statements:
+      - context: resource
+        statements:
+          - set(attributes["service.name"], attributes["fluent.tag"]) where attributes["fluent.tag"] != nil
+      - context: log
+        statements:
+          - merge_maps(attributes, ParseJSON(body), "upsert") where IsMatch(body, "^\\{")
+          - replace_pattern(body, "\\?[^\\s\"]*", "")
+          # nginx's error lines name the client's address.
+          - 'replace_pattern(body, "client: [^,]+", "client: [IP]")'
+          # Postgres quotes the failing statement, its bound parameters, key values and failing rows.
+          - 'replace_pattern(body, "STATEMENT:\\s+.*", "STATEMENT:  [REDACTED]")'
+          - 'replace_pattern(body, "parameters: .*", "parameters: [REDACTED]")'
+          - replace_pattern(body, "Key \\(([^)]*)\\)=\\(.*?\\)", "Key ($$1)=([REDACTED])")
+          - replace_pattern(body, "Failing row contains \\(.*\\)", "Failing row contains ([REDACTED])")
+
+  # A service's log records, for counting only: each gets its level from its severity number, so the count's label
+  # holds one of seven values whatever text a logger puts in its severity.
+  transform/log-severity:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(log.attributes["log.severity"], "UNSPECIFIED")
+          - set(log.attributes["log.severity"], "TRACE") where log.severity_number >= SEVERITY_NUMBER_TRACE and log.severity_number < SEVERITY_NUMBER_DEBUG
+          - set(log.attributes["log.severity"], "DEBUG") where log.severity_number >= SEVERITY_NUMBER_DEBUG and log.severity_number < SEVERITY_NUMBER_INFO
+          - set(log.attributes["log.severity"], "INFO") where log.severity_number >= SEVERITY_NUMBER_INFO and log.severity_number < SEVERITY_NUMBER_WARN
+          - set(log.attributes["log.severity"], "WARN") where log.severity_number >= SEVERITY_NUMBER_WARN and log.severity_number < SEVERITY_NUMBER_ERROR
+          - set(log.attributes["log.severity"], "ERROR") where log.severity_number >= SEVERITY_NUMBER_ERROR and log.severity_number < SEVERITY_NUMBER_FATAL
+          - set(log.attributes["log.severity"], "FATAL") where log.severity_number >= SEVERITY_NUMBER_FATAL
+
+  # Personal data and secrets never leave the Collector in a log message. The keys are the personal fields stored
+  # encrypted at rest, and the secrets; a value under one of them is masked in plain JSON and in JSON nested inside a
+  # string. Emails, Israeli mobile numbers, ICCIDs, card numbers and passport-like path segments are masked wherever
+  # they appear.
+  #
+  # A card number is a Visa, Mastercard, Amex, Discover or Diners prefix at that card's length, as one run of digits
+  # or four groups of four; there's no Luhn check, so the prefixes keep transaction ids and timestamps out. It must
+  # not continue a run of digits or letters, or follow "." or "+" (fractions, international phone numbers). One
+  # written as a bare JSON number is quoted, so the JSON still parses. A passport-like segment is one or two letters
+  # and six to nine digits right after a "/".
+  transform/mask:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - replace_pattern(body, "\"(firstname|first_name|lastname|last_name|author_name|passport|customer_passport|email|phone|phone_number|test_phone_number|whatsapp_number|sim_number|kept_replace_sim_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|cj_number|card_number|ccno|cvv|mycvv|expdate|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\"$$1\":\"[REDACTED]\"")
+          - replace_pattern(body, "\\\\\"(firstname|first_name|lastname|last_name|author_name|passport|customer_passport|email|phone|phone_number|test_phone_number|whatsapp_number|sim_number|kept_replace_sim_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|cj_number|card_number|ccno|cvv|mycvv|expdate|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code)\\\\\"\\s*:\\s*(\\\\\"(?:[^\"\\\\]|\\\\[^\"])*?\\\\\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\\\"$$1\\\":\\\"[REDACTED]\\\"")
+          - replace_pattern(body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[EMAIL]")
+          - replace_pattern(body, "(?:\\+?972[- ]?|\\b0)5\\d[- ]?\\d{3}[- ]?\\d{4}\\b", "[PHONE]")
+          - replace_pattern(body, "\\b89\\d{17,18}\\b", "[ICCID]")
+          - replace_pattern(body, "(\\\\\":\\s*)(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11})\\b", "$${1}\\\"[CARD]\\\"")
+          - replace_pattern(body, "(\":\\s*)(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11})\\b", "$${1}\"[CARD]\"")
+          - replace_pattern(body, "(^|[^0-9A-Za-z.+])(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11}|(?:4\\d{3}|5[1-5]\\d{2}|2[2-7]\\d{2}|6011|65\\d{2})(?:[ -]\\d{4}){3})\\b", "$${1}[CARD]")
+          - replace_pattern(body, "/[A-Za-z]{1,2}\\d{6,9}\\b", "/[REDACTED]")
+          # Fields logged alongside a message can be nested objects and arrays; redaction only sees top-level values.
+          - flatten(attributes)
+          - replace_all_patterns(attributes, "value", "(^|[^0-9A-Za-z.+])(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11}|(?:4\\d{3}|5[1-5]\\d{2}|2[2-7]\\d{2}|6011|65\\d{2})(?:[ -]\\d{4}){3})\\b", "$${1}[CARD]")
+          - replace_all_patterns(attributes, "value", "/[A-Za-z]{1,2}\\d{6,9}\\b", "/[REDACTED]")
+
+  # Query strings hold searches and tokens under any key, so they are cut from spans entirely. Exception messages live
+  # in span events, which the redaction processor does not see.
+  transform/mask-spans:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - replace_pattern(attributes["url.full"], "\\?.*$", "")
+          - replace_pattern(attributes["http.url"], "\\?.*$", "")
+          - replace_pattern(attributes["http.target"], "\\?.*$", "")
+          - delete_key(attributes, "url.query")
+          # A Redis command's arguments carry whole queue jobs; the command name is all a trace needs.
+          - replace_pattern(attributes["db.query.text"], "^(\\S+)\\s.*$", "$$1") where attributes["db.system"] == "redis" or attributes["db.system.name"] == "redis"
+          - replace_pattern(attributes["db.statement"], "^(\\S+)\\s.*$", "$$1") where attributes["db.system"] == "redis" or attributes["db.system.name"] == "redis"
+          # JSON carried in any attribute: the same keys as in log messages.
+          - replace_all_patterns(attributes, "value", "\"(firstname|first_name|lastname|last_name|author_name|passport|customer_passport|email|phone|phone_number|test_phone_number|whatsapp_number|sim_number|kept_replace_sim_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|cj_number|card_number|ccno|cvv|mycvv|expdate|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\"$$1\":\"[REDACTED]\"")
+          - replace_all_patterns(attributes, "value", "\\\\\"(firstname|first_name|lastname|last_name|author_name|passport|customer_passport|email|phone|phone_number|test_phone_number|whatsapp_number|sim_number|kept_replace_sim_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|cj_number|card_number|ccno|cvv|mycvv|expdate|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code)\\\\\"\\s*:\\s*(\\\\\"(?:[^\"\\\\]|\\\\[^\"])*?\\\\\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\\\"$$1\\\":\\\"[REDACTED]\\\"")
+          # Card numbers and passport-like path segments, as in log messages.
+          - replace_all_patterns(attributes, "value", "(\\\\\":\\s*)(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11})\\b", "$${1}\\\"[CARD]\\\"")
+          - replace_all_patterns(attributes, "value", "(\":\\s*)(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11})\\b", "$${1}\"[CARD]\"")
+          - replace_all_patterns(attributes, "value", "(^|[^0-9A-Za-z.+])(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11}|(?:4\\d{3}|5[1-5]\\d{2}|2[2-7]\\d{2}|6011|65\\d{2})(?:[ -]\\d{4}){3})\\b", "$${1}[CARD]")
+          - replace_all_patterns(attributes, "value", "/[A-Za-z]{1,2}\\d{6,9}\\b", "/[REDACTED]")
+          # A path segment whose route parameter is named after a masked key (":phoneNumber", ":cjNumber",
+          # ":passport", in camelCase or snake_case). The route marks such parameters ":*"; each of the first eight
+          # positions then masks the path's segment at the same position, and the path is written back.
+          - set(cache["route"], attributes["http.route"])
+          - replace_pattern(cache["route"], "/:(?i:(?:first|last|author)_?name|(?:customer_?)?passport|e_?mail|(?:test_?)?phone(?:_?number)?|whatsapp_?number|(?:kept_?replace_?)?sim_?number|company_?(?:name|id)|shipping_?address|ip|user_?agent|(?:credit_?)?card_?number|cj_?number|ccno|(?:my)?cvv|exp_?date|expiry|(?:expire|expiry|exp)_?(?:month|year)|password|(?:access_?|refresh_?)?token|mfa_?code)\\??(/|$)", "/:*$${1}")
+          # Twice, because a match takes the "/" a neighbouring parameter starts with.
+          - replace_pattern(cache["route"], "/:(?i:(?:first|last|author)_?name|(?:customer_?)?passport|e_?mail|(?:test_?)?phone(?:_?number)?|whatsapp_?number|(?:kept_?replace_?)?sim_?number|company_?(?:name|id)|shipping_?address|ip|user_?agent|(?:credit_?)?card_?number|cj_?number|ccno|(?:my)?cvv|exp_?date|expiry|(?:expire|expiry|exp)_?(?:month|year)|password|(?:access_?|refresh_?)?token|mfa_?code)\\??(/|$)", "/:*$${1}")
+          - set(cache["path"], attributes["url.path"]) where IsMatch(cache["route"], "/:\\*(/|$)")
+          - set(cache["path"], attributes["http.target"]) where cache["path"] == nil and IsMatch(cache["route"], "/:\\*(/|$)")
+          - replace_pattern(cache["path"], "^/[^/]+", "/[REDACTED]") where IsMatch(cache["route"], "^/:\\*(/|$)")
+          - replace_pattern(cache["path"], "^((?:/[^/]*){1})/[^/]+", "$${1}/[REDACTED]") where IsMatch(cache["route"], "^(?:/[^/]*){1}/:\\*(/|$)")
+          - replace_pattern(cache["path"], "^((?:/[^/]*){2})/[^/]+", "$${1}/[REDACTED]") where IsMatch(cache["route"], "^(?:/[^/]*){2}/:\\*(/|$)")
+          - replace_pattern(cache["path"], "^((?:/[^/]*){3})/[^/]+", "$${1}/[REDACTED]") where IsMatch(cache["route"], "^(?:/[^/]*){3}/:\\*(/|$)")
+          - replace_pattern(cache["path"], "^((?:/[^/]*){4})/[^/]+", "$${1}/[REDACTED]") where IsMatch(cache["route"], "^(?:/[^/]*){4}/:\\*(/|$)")
+          - replace_pattern(cache["path"], "^((?:/[^/]*){5})/[^/]+", "$${1}/[REDACTED]") where IsMatch(cache["route"], "^(?:/[^/]*){5}/:\\*(/|$)")
+          - replace_pattern(cache["path"], "^((?:/[^/]*){6})/[^/]+", "$${1}/[REDACTED]") where IsMatch(cache["route"], "^(?:/[^/]*){6}/:\\*(/|$)")
+          - replace_pattern(cache["path"], "^((?:/[^/]*){7})/[^/]+", "$${1}/[REDACTED]") where IsMatch(cache["route"], "^(?:/[^/]*){7}/:\\*(/|$)")
+          - set(attributes["url.path"], cache["path"]) where cache["path"] != nil and attributes["url.path"] != nil
+          - set(attributes["http.target"], cache["path"]) where cache["path"] != nil and attributes["http.target"] != nil
+          - replace_pattern(attributes["url.full"], "^([a-z][a-z0-9+.-]*://[^/]*)/.*$", Concat(["$${1}", cache["path"]], "")) where cache["path"] != nil
+          - replace_pattern(attributes["http.url"], "^([a-z][a-z0-9+.-]*://[^/]*)/.*$", Concat(["$${1}", cache["path"]], "")) where cache["path"] != nil
+      - context: spanevent
+        statements:
+          - replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[EMAIL]")
+          - replace_all_patterns(attributes, "value", "(?:\\+?972[- ]?|\\b0)5\\d[- ]?\\d{3}[- ]?\\d{4}\\b", "[PHONE]")
+          - replace_all_patterns(attributes, "value", "\\b89\\d{17,18}\\b", "[ICCID]")
+          - replace_all_patterns(attributes, "value", "(^|[^0-9A-Za-z.+])(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11}|(?:4\\d{3}|5[1-5]\\d{2}|2[2-7]\\d{2}|6011|65\\d{2})(?:[ -]\\d{4}){3})\\b", "$${1}[CARD]")
+          - replace_all_patterns(attributes, "value", "/[A-Za-z]{1,2}\\d{6,9}\\b", "/[REDACTED]")
+
+  # The same rules for the fields logged alongside a message (flattened above, so a key matches its last segment) and
+  # for span attributes.
+  redaction:
+    allow_all_keys: true
+    blocked_key_patterns:
+      - "^(?:.*\\.)?(?:firstname|first_name|lastname|last_name|author_name|passport|customer_passport|email|phone|phone_number|test_phone_number|whatsapp_number|sim_number|kept_replace_sim_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|cj_number|card_number|ccno|cvv|mycvv|expdate|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code)$"
+    blocked_values:
+      - "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"
+      - "(?:\\+?972[- ]?|\\b0)5\\d[- ]?\\d{3}[- ]?\\d{4}\\b"
+      - "\\b89\\d{17,18}\\b"
+    summary: silent
+
+# Request counts and latency, from forwarded access records that carry a status, and each database's last completed
+# backup, from its backup sidecar's forwarded log, for Prometheus.
+connectors:
+  signal_to_metrics:
+    logs:
+      - name: http.server.edge.requests
+        description: Requests answered at the edge
+        conditions:
+          - attributes["status"] != nil
+        attributes:
+          - key: host
+          - key: status
+        sum:
+          value: "1"
+          monotonic: true
+      - name: http.server.edge.duration
+        description: Time the edge took to answer a request
+        unit: s
+        conditions:
+          - attributes["status"] != nil and attributes["request_time"] != nil
+        attributes:
+          - key: host
+        histogram:
+          buckets: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 150]
+          value: Double(attributes["request_time"])
+      # The backup image prints this line only after a run fully succeeds.
+      - name: db.backup.last_success.timestamp
+        description: When the database's last backup completed, in Unix seconds
+        unit: s
+        conditions:
+          - IsMatch(body, "\\] Backup job completed")
+        gauge:
+          value: Double(time_unix_nano) / 1000000000
+  # Only the service's name is kept from the resource, so a service's processes and restarts add up in one series per
+  # level.
+  signal_to_metrics/log-severity:
+    logs:
+      - name: log.records
+        description: Log records a service sent, by level
+        conditions:
+          - resource.attributes["service.name"] != nil
+        include_resource_attributes:
+          - key: service.name
+        attributes:
+          - key: log.severity
+        sum:
+          value: "1"
+          monotonic: true
+
+exporters:
+  otlphttp/prometheus:
+    metrics_endpoint: http://prometheus:9090/api/v1/otlp/v1/metrics
+    tls:
+      insecure: true
+    # While Prometheus is down, metrics are retried for a minute and then dropped, never piled up in memory.
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 60s
+    sending_queue:
+      enabled: true
+      queue_size: 100
+  otlphttp/jaeger:
+    endpoint: http://jaeger:4318
+    tls:
+      insecure: true
+    # While Jaeger is down, traces are retried for a minute and then dropped, never piled up in memory.
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 60s
+    sending_queue:
+      enabled: true
+      queue_size: 100
+  opensearch:
+    http:
+      endpoint: http://opensearch:9200
+    logs_index: otel-logs
+    logs_index_time_format: "yyyy.MM.dd"
+    # While OpenSearch is down, logs are retried for a minute and then dropped, never piled up in memory.
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 60s
+    sending_queue:
+      enabled: true
+      queue_size: 100
+
+service:
+  # Its own metrics, for Prometheus to scrape: received, refused, sent, failed and queued, per signal and exporter.
+  telemetry:
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/mask-spans, redaction, batch]
+      exporters: [otlphttp/jaeger]
+    metrics:
+      receivers: [otlp, otlp/forwarded]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/mask, redaction, batch]
+      exporters: [opensearch]
+    # The same records as the logs pipeline, copied before masking; only their counts leave it.
+    logs/severity:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/log-severity]
+      exporters: [signal_to_metrics/log-severity]
+    logs/forwarded:
+      receivers: [fluent_forward, otlp/forwarded]
+      processors: [memory_limiter, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, redaction, batch]
+      exporters: [opensearch, signal_to_metrics]
+    metrics/forwarded:
+      receivers: [signal_to_metrics]
+      processors: [delta_to_cumulative, batch]
+      exporters: [otlphttp/prometheus]
+    metrics/log-severity:
+      receivers: [signal_to_metrics/log-severity]
+      processors: [delta_to_cumulative, batch]
+      exporters: [otlphttp/prometheus]

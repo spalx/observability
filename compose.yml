@@ -1,0 +1,28 @@
+# Docker keeps at most three 50 MB files of a container's output, then deletes the oldest, so logs can't fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 50m
+    max-file: "3"
+
+services:
+  otel-collector:
+    logging: *logging
+    mem_limit: 256m
+    build:
+      context: .
+    networks:
+      - otel-collector-network
+    healthcheck:
+      # The health_check extension answers once the Collector's pipelines are running.
+      test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    restart: unless-stopped
+
+networks:
+  otel-collector-network:
+    driver: bridge
