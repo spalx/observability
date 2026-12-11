@@ -1,0 +1,157 @@
+kind: Dashboard
+metadata:
+  name: kafka
+  project: observability
+spec:
+  display:
+    name: Kafka
+  duration: 1h
+  refreshInterval: 1m
+  variables:
+  - kind: ListVariable
+    spec:
+      name: product
+      display:
+        name: Product
+      allowMultiple: false
+      allowAllValue: true
+      customAllValue: .*
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          labelName: product
+  panels:
+    lag:
+      kind: Panel
+      spec:
+        display:
+          name: Consumer lag
+          description: 'Messages each consumer group has yet to read, per topic'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{product=~"$product"})'
+                seriesNameFormat: '{{consumergroup}} {{topic}}'
+    consumed:
+      kind: Panel
+      spec:
+        display:
+          name: Consumed per second
+          description: 'Messages each consumer group committed, per topic'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: counts/sec
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (consumergroup, topic) (rate(kafka_consumergroup_current_offset_sum{product=~"$product"}[5m]))'
+                seriesNameFormat: '{{consumergroup}} {{topic}}'
+    produced:
+      kind: Panel
+      spec:
+        display:
+          name: Produced per second
+          description: 'Messages written to each topic'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: counts/sec
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (topic) (rate(kafka_topic_partition_current_offset{product=~"$product", topic!~"__.*"}[5m]))'
+                seriesNameFormat: '{{topic}}'
+    brokers:
+      kind: Panel
+      spec:
+        display:
+          name: Brokers
+          description: 'Brokers the exporter reaches; 0 while Kafka is down'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max(kafka_brokers{product=~"$product"})'
+                seriesNameFormat: 'brokers'
+    failed:
+      kind: Panel
+      spec:
+        display:
+          name: Failed events per minute
+          description: 'Consumed events whose handler failed, per service, topic and outcome: dead_lettered (kept to replay) or dropped (lost)'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: '60 * sum by (job, action, outcome) (rate(transport_events_consumed_total{product=~"$product", outcome!="ok"}[5m]))'
+                seriesNameFormat: '{{job}} {{action}} {{outcome}}'
+  layouts:
+  - kind: Grid
+    spec:
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/lag'
+      - x: 12
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/consumed'
+      - x: 0
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/produced'
+      - x: 12
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/brokers'
+      - x: 0
+        y: 16
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/failed'

@@ -1,0 +1,289 @@
+kind: Dashboard
+metadata:
+  name: queues
+  project: observability
+spec:
+  display:
+    name: Queues
+  duration: 1h
+  refreshInterval: 1m
+  variables:
+  - kind: ListVariable
+    spec:
+      name: product
+      display:
+        name: Product
+      allowMultiple: false
+      allowAllValue: true
+      customAllValue: .*
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          labelName: product
+  - kind: ListVariable
+    spec:
+      name: service
+      display:
+        name: Service
+      allowMultiple: true
+      allowAllValue: true
+      defaultValue: $__all
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          labelName: job
+          matchers:
+          - bullmq_queue_jobs{product=~"$product"}
+  panels:
+    waiting:
+      kind: Panel
+      spec:
+        display:
+          name: Waiting
+          description: 'Jobs waiting to run, including prioritized ones'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job, queue) (max by (job, queue, state) (bullmq_queue_jobs{product=~"$product", job=~"$service",state=~"waiting|prioritized"}))'
+                seriesNameFormat: '{{job}} {{queue}}'
+    active:
+      kind: Panel
+      spec:
+        display:
+          name: Running
+          description: 'Jobs running now'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job, queue) (max by (job, queue, state) (bullmq_queue_jobs{product=~"$product", job=~"$service",state=~"active"}))'
+                seriesNameFormat: '{{job}} {{queue}}'
+    delayed:
+      kind: Panel
+      spec:
+        display:
+          name: Delayed
+          description: 'Jobs scheduled for later, retries included'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job, queue) (max by (job, queue, state) (bullmq_queue_jobs{product=~"$product", job=~"$service",state=~"delayed"}))'
+                seriesNameFormat: '{{job}} {{queue}}'
+    completed:
+      kind: Panel
+      spec:
+        display:
+          name: Completed per minute
+          description: 'Jobs that succeeded'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job, queue) (rate(bullmq_jobs_processed_total{product=~"$product", job=~"$service",outcome="completed"}[5m])) * 60'
+                seriesNameFormat: '{{job}} {{queue}}'
+    failed:
+      kind: Panel
+      spec:
+        display:
+          name: Failed and retried per minute
+          description: 'Failed: the job''s last attempt failed. Retried: an attempt failed with attempts left'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job, queue) (rate(bullmq_jobs_processed_total{product=~"$product", job=~"$service",outcome="failed"}[5m])) * 60 or 0 * sum by (job, queue) (rate(bullmq_jobs_processed_total{product=~"$product", job=~"$service"}[5m]))'
+                seriesNameFormat: '{{job}} {{queue}} failed'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job, queue) (rate(bullmq_jobs_processed_total{product=~"$product", job=~"$service",outcome="retried"}[5m])) * 60 or 0 * sum by (job, queue) (rate(bullmq_jobs_processed_total{product=~"$product", job=~"$service"}[5m]))'
+                seriesNameFormat: '{{job}} {{queue}} retried'
+    duration_p50:
+      kind: Panel
+      spec:
+        display:
+          name: Job duration p50
+          description: 'Time from the start of an attempt to its end'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: seconds
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'histogram_quantile(0.5, sum by (job, queue, le) (rate(bullmq_job_duration_seconds_bucket{product=~"$product", job=~"$service"}[5m])))'
+                seriesNameFormat: '{{job}} {{queue}}'
+    duration_p95:
+      kind: Panel
+      spec:
+        display:
+          name: Job duration p95
+          description: 'Time from the start of an attempt to its end'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: seconds
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'histogram_quantile(0.95, sum by (job, queue, le) (rate(bullmq_job_duration_seconds_bucket{product=~"$product", job=~"$service"}[5m])))'
+                seriesNameFormat: '{{job}} {{queue}}'
+    redis_memory:
+      kind: Panel
+      spec:
+        display:
+          name: Redis memory
+          description: 'Memory each service''s Redis uses, and its limit where one is set'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: bytes
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max by (job) (redis_memory_used_bytes{product=~"$product", job=~"$service"})'
+                seriesNameFormat: '{{job}} used'
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'max by (job) (redis_memory_max_bytes{product=~"$product", job=~"$service"}) > 0'
+                seriesNameFormat: '{{job}} limit'
+    redis_evictions:
+      kind: Panel
+      spec:
+        display:
+          name: Redis evictions per minute
+          description: 'Keys Redis evicted to stay within its limit'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (job) (rate(redis_keys_evicted_total{product=~"$product", job=~"$service"}[5m])) * 60'
+                seriesNameFormat: '{{job}}'
+  layouts:
+  - kind: Grid
+    spec:
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/waiting'
+      - x: 12
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/active'
+      - x: 0
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/delayed'
+      - x: 12
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/completed'
+      - x: 0
+        y: 16
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/failed'
+      - x: 12
+        y: 16
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/duration_p50'
+      - x: 0
+        y: 24
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/duration_p95'
+      - x: 12
+        y: 24
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/redis_memory'
+      - x: 0
+        y: 32
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/redis_evictions'

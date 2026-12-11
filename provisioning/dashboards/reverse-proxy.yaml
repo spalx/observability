@@ -1,0 +1,197 @@
+kind: Dashboard
+metadata:
+  name: reverse-proxy
+  project: observability
+spec:
+  display:
+    name: Reverse proxy
+  duration: 1h
+  refreshInterval: 1m
+  variables:
+  - kind: ListVariable
+    spec:
+      name: product
+      display:
+        name: Product
+      allowMultiple: false
+      allowAllValue: true
+      customAllValue: .*
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          labelName: product
+  - kind: ListVariable
+    spec:
+      name: host
+      display:
+        name: Host
+      allowMultiple: true
+      allowAllValue: true
+      defaultValue: $__all
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          labelName: host
+          matchers:
+          - http_server_edge_requests_total{product=~"$product"}
+  panels:
+    requests:
+      kind: Panel
+      spec:
+        display:
+          name: Requests per second
+          description: 'Requests the reverse proxy answered'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: counts/sec
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (host) (rate(http_server_edge_requests_total{product=~"$product", host=~"$host"}[5m]))'
+                seriesNameFormat: '{{host}}'
+    status_classes:
+      kind: Panel
+      spec:
+        display:
+          name: Responses by status class
+          description: '2xx, 3xx, 4xx and 5xx per second'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: counts/sec
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (host, class) (label_replace(rate(http_server_edge_requests_total{product=~"$product", host=~"$host"}[5m]), "class", "${1}xx", "status", "([0-9]).*"))'
+                seriesNameFormat: '{{host}} {{class}}'
+    errors:
+      kind: Panel
+      spec:
+        display:
+          name: 5xx responses
+          description: 'Share of responses with a 5xx status, the proxy''s own 502s and 504s included'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: percent-decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: '(sum by (host) (rate(http_server_edge_requests_total{product=~"$product", host=~"$host",status=~"5.."}[5m])) or 0 * sum by (host) (rate(http_server_edge_requests_total{product=~"$product", host=~"$host"}[5m]))) / sum by (host) (rate(http_server_edge_requests_total{product=~"$product", host=~"$host"}[5m]))'
+                seriesNameFormat: '{{host}}'
+    latency_p50:
+      kind: Panel
+      spec:
+        display:
+          name: Latency p50
+          description: 'Time the proxy took to answer, as users see it'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: seconds
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'histogram_quantile(0.5, sum by (host, le) (rate(http_server_edge_duration_seconds_bucket{product=~"$product", host=~"$host"}[5m])))'
+                seriesNameFormat: '{{host}}'
+    latency_p95:
+      kind: Panel
+      spec:
+        display:
+          name: Latency p95
+          description: 'Time the proxy took to answer, as users see it'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: seconds
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'histogram_quantile(0.95, sum by (host, le) (rate(http_server_edge_duration_seconds_bucket{product=~"$product", host=~"$host"}[5m])))'
+                seriesNameFormat: '{{host}}'
+    latency_p99:
+      kind: Panel
+      spec:
+        display:
+          name: Latency p99
+          description: 'Time the proxy took to answer, as users see it'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: seconds
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'histogram_quantile(0.99, sum by (host, le) (rate(http_server_edge_duration_seconds_bucket{product=~"$product", host=~"$host"}[5m])))'
+                seriesNameFormat: '{{host}}'
+  layouts:
+  - kind: Grid
+    spec:
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/requests'
+      - x: 12
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/status_classes'
+      - x: 0
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/errors'
+      - x: 12
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/latency_p50'
+      - x: 0
+        y: 16
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/latency_p95'
+      - x: 12
+        y: 16
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/latency_p99'
