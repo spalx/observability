@@ -1,0 +1,113 @@
+# Docker keeps at most three 50 MB files of a container's output, then deletes the oldest, so logs can't fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 50m
+    max-file: "3"
+
+services:
+  opensearch:
+    logging: *logging
+    mem_limit: 3g
+    image: opensearchproject/opensearch:3.10.1
+    environment:
+      - discovery.type=single-node
+      - OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g
+      # Only masked logs are stored, and nothing outside the stack can reach it; see README.md.
+      - DISABLE_SECURITY_PLUGIN=true
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+    volumes:
+      # OPENSEARCH_DATA_DIR in .env: a host directory, such as one on a volume of its own, or empty for the named volume.
+      - ${OPENSEARCH_DATA_DIR:-opensearch-data}:/usr/share/opensearch/data
+    networks:
+      - opensearch-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://127.0.0.1:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+      start_interval: 2s
+    restart: unless-stopped
+
+  dashboards:
+    logging: *logging
+    mem_limit: 1g
+    image: opensearchproject/opensearch-dashboards:3.10.0
+    environment:
+      - OPENSEARCH_HOSTS=["http://opensearch:9200"]
+      - DISABLE_SECURITY_DASHBOARDS_PLUGIN=true
+    # The host's loopback only: reach it through an SSH tunnel.
+    ports:
+      - 127.0.0.1:5601:5601
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    networks:
+      - opensearch-network
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "-o", "/dev/null", "http://127.0.0.1:5601/api/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+      start_interval: 2s
+    restart: unless-stopped
+
+  housekeeping:
+    logging: *logging
+    mem_limit: 64m
+    image: opensearchproject/opensearch:3.10.1
+    entrypoint: ["bash", "/housekeeping.sh"]
+    environment:
+      # <name>=<index patterns>=<max age>=<max bytes>: logs 14 days or 15 GiB, traces 7 days or 10 GiB.
+      RETENTION_GROUPS: |
+        otel-logs=otel-logs-*=14d=16106127360
+        traces=jaeger-span-*,jaeger-service-*=7d=10737418240
+    volumes:
+      - ./housekeeping.sh:/housekeeping.sh:ro
+    depends_on:
+      dashboards:
+        condition: service_healthy
+    networks:
+      - opensearch-network
+    healthcheck:
+      # Healthy once set up, and while its latest hourly pass succeeded.
+      test: ["CMD-SHELL", "test -f /tmp/housekeeping-ok && test $$(( $$(date +%s) - $$(stat -c %Y /tmp/housekeeping-ok) )) -lt 3660"]
+      interval: 60s
+      timeout: 5s
+      retries: 2
+      start_period: 120s
+      start_interval: 2s
+    restart: unless-stopped
+
+  # Cluster status, disk against the watermarks and JVM heap, for Prometheus. It only reads the health, node stats
+  # and cluster settings APIs.
+  opensearch-exporter:
+    logging: *logging
+    mem_limit: 64m
+    image: quay.io/prometheuscommunity/elasticsearch-exporter:v1.11.0
+    command:
+      - --es.uri=http://opensearch:9200
+      - --collector.clustersettings
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    networks:
+      - opensearch-network
+    healthcheck:
+      # Answers without asking OpenSearch, so an outage shows in its metrics, not as a restart loop.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9114/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    restart: unless-stopped
+
+volumes:
+  opensearch-data:
+
+networks:
+  opensearch-network:
+    driver: bridge
