@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Writes each product's configuration into generated/ from PRODUCTS in env/.env: the Collector's routes, exporters and
+# pipelines, one Jaeger per product with its own index prefix and UI port, the products' retention groups, and the
+# Jaegers' scrape targets. run-all.sh and run-service.sh run it first; generated/ is never edited by hand.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+source scripts/inc/products.sh
+
+mapfile -t PRODUCT_LIST < <(read_products)
+
+rm -rf generated
+mkdir -p generated/otel-collector generated/jaeger generated/opensearch generated/prometheus/scrape.d
+
+# The Collector: a route per product in each routing connector, and each product's exporters and pipelines.
+{
+  echo "# Written by scripts/generate.sh from PRODUCTS in env/.env; merged over the shared config and central.yaml."
+  echo "connectors:"
+  echo "  # A product with no route here (none can push without a token) is dropped."
+  echo "  routing/logs:"
+  echo "    error_mode: ignore"
+  echo "    table:"
+  for p in "${PRODUCT_LIST[@]}" observability; do
+    echo "      - context: resource"
+    echo "        condition: attributes[\"product\"] == \"$p\""
+    echo "        pipelines: [logs/$p]"
+  done
+  echo "  routing/traces:"
+  echo "    error_mode: ignore"
+  echo "    table:"
+  for p in "${PRODUCT_LIST[@]}"; do
+    echo "      - context: resource"
+    echo "        condition: attributes[\"product\"] == \"$p\""
+    echo "        pipelines: [traces/$p]"
+  done
+  echo "exporters:"
+  for p in "${PRODUCT_LIST[@]}"; do
+    cat <<YAML
+  opensearch/$p:
+    http:
+      endpoint: http://opensearch:9200
+    logs_index: otel-logs-$p
+    logs_index_time_format: "yyyy.MM.dd"
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 60s
+    sending_queue:
+      enabled: true
+      queue_size: 100
+  otlphttp/jaeger-$p:
+    endpoint: http://jaeger-$p:4318
+    tls:
+      insecure: true
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 60s
+    sending_queue:
+      enabled: true
+      queue_size: 100
+YAML
+  done
+  echo "service:"
+  echo "  pipelines:"
+  for p in "${PRODUCT_LIST[@]}"; do
+    cat <<YAML
+    logs/$p:
+      receivers: [routing/logs]
+      exporters: [opensearch/$p]
+    traces/$p:
+      receivers: [routing/traces]
+      exporters: [otlphttp/jaeger-$p]
+YAML
+  done
+} > generated/otel-collector/products.yaml
+
+# One Jaeger per product, extending the vendored one, its UI on the host's loopback at 16686, 16687, ...
+{
+  echo "# Written by scripts/generate.sh from PRODUCTS in env/.env."
+  echo "services:"
+  port=16686
+  for p in "${PRODUCT_LIST[@]}"; do
+    cat <<YAML
+  jaeger-$p:
+    extends:
+      file: compose.yml
+      service: jaeger
+    command: ["--config", "/etc/jaeger/config.yaml", "--config", "/etc/jaeger/product.yaml"]
+    volumes:
+      - ../../../generated/jaeger/$p.yaml:/etc/jaeger/product.yaml:ro
+    ports: !override
+      - 127.0.0.1:$port:16686
+    networks:
+      - observability-network
+YAML
+    printf 'extensions:\n  jaeger_storage:\n    backends:\n      opensearch:\n        opensearch:\n          indices:\n            index_prefix: %s\n' \
+      "$p" > "generated/jaeger/$p.yaml"
+    port=$((port + 1))
+  done
+  echo "networks:"
+  echo "  observability-network:"
+  echo "    external: true"
+} > generated/jaeger/compose.yml
+
+# Retention: logs 14 days or 15 GiB and traces 7 days or 10 GiB per product, so one product filling its cap deletes
+# only its own oldest indices; this server's own logs 7 days or 2 GiB.
+{
+  echo "# Written by scripts/generate.sh from PRODUCTS in env/.env."
+  echo "services:"
+  echo "  housekeeping:"
+  echo "    environment:"
+  echo "      RETENTION_GROUPS: |"
+  for p in "${PRODUCT_LIST[@]}"; do
+    echo "        $p-logs=otel-logs-$p-*=14d=16106127360"
+    echo "        $p-traces=$p-jaeger-span-*,$p-jaeger-service-*=7d=10737418240"
+  done
+  echo "        observability-logs=otel-logs-observability-*=7d=2147483648"
+} > generated/opensearch/compose.yml
+
+# Each product's Jaeger, for the telemetry pipeline's health.
+{
+  echo "# Written by scripts/generate.sh from PRODUCTS in env/.env."
+  echo "scrape_configs:"
+  echo "  - job_name: jaeger"
+  echo "    static_configs:"
+  for p in "${PRODUCT_LIST[@]}"; do
+    echo "      - targets: [\"jaeger-$p:8888\"]"
+    echo "        labels: {product: observability, jaeger: $p}"
+  done
+} > generated/prometheus/scrape.d/jaeger.yml
+
+echo "Generated the configuration for: ${PRODUCT_LIST[*]}"

@@ -1,0 +1,37 @@
+# alerting Specification
+
+## Purpose
+TBD - created by archiving change eng-1204-central-observability-server. Update Purpose after archive.
+
+## Requirements
+
+### Requirement: Alerts name their product
+The server SHALL evaluate the shared alert rules on every product's metrics. Every alert SHALL carry the `product` label
+of the metrics it fired on. Alertmanager SHALL group alerts by product, so one notification never mixes products. Each
+email and Telegram message SHALL show the product in its subject or first line. Email SHALL go to the address in the
+server's untracked configuration. Critical alerts SHALL also go to Telegram.
+
+#### Scenario: A full disk on Hoam's host
+- **WHEN** Hoam's host disk fills past the host disk alert's threshold
+- **THEN** an email arrives whose subject names `hoam` and `HostDiskFull`
+
+### Requirement: A product host that stops reporting alerts
+When a host that reported in the last day hasn't reported for 5 minutes, a critical alert SHALL fire naming its product
+and host.
+
+#### Scenario: Hoam's agent stops
+- **WHEN** the agent on Hoam's host is stopped for 6 minutes
+- **THEN** `HostSilent` fires with `product="hoam"` and `instance="hoam-prod"`, by email and Telegram
+
+### Requirement: The server is watched from outside
+The uptime monitor SHALL check the endpoint's health over HTTPS. It SHALL also expect the server's Alertmanager
+heartbeat, and alert when either stops. The heartbeat SHALL reach the uptime monitor only while Prometheus evaluates
+rules and Alertmanager sends.
+
+#### Scenario: The server goes down
+- **WHEN** the server stops answering
+- **THEN** the uptime monitor alerts by email within its check interval
+
+#### Scenario: Prometheus stops evaluating rules
+- **WHEN** Prometheus is stopped but the server is up
+- **THEN** the heartbeat stops, and the uptime monitor alerts

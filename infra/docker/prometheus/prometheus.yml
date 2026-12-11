@@ -1,0 +1,56 @@
+# This server's Prometheus: every product's metrics arrive over OTLP from the Collector, labelled with their product.
+# It scrapes only this server's own exporters, as the product "observability".
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+
+# These resource attributes become labels: the service, its instance, and the product the push came from.
+otlp:
+  promote_resource_attributes:
+    - service.name
+    - service.instance.id
+    - product
+
+# Each product's Jaeger, from scripts/generate.sh.
+scrape_config_files:
+  - /etc/prometheus/scrape.d/*.yml
+
+rule_files:
+  - /etc/prometheus/rules/alerts.yml
+  - /etc/prometheus/rules-central/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # This server's host and containers, under the name its alerts and dashboards show.
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels: {product: observability}
+    relabel_configs:
+      - target_label: instance
+        replacement: observability
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+        labels: {product: observability}
+    relabel_configs:
+      - target_label: instance
+        replacement: observability
+  # The telemetry pipeline's own health: what the Collector dropped or refused.
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:8888"]
+        labels: {product: observability}
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels: {product: observability}
+  # Cluster status, disk against the watermarks and JVM heap, from the exporter beside OpenSearch.
+  - job_name: opensearch
+    static_configs:
+      - targets: ["opensearch-exporter:9114"]
+        labels: {product: observability}

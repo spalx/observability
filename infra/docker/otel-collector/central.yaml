@@ -1,0 +1,110 @@
+# Merged over the shared config.yaml (a second --config): maps merge, lists and pipelines given here replace theirs.
+#
+# Every product's agent pushes OTLP through the reverse proxy to otlp/forwarded. The proxy sets X-Telemetry-Product
+# from the token the push carried, so a product's name comes from its token, never from what the agent sent: it
+# overwrites the resource's product. Logs and traces are then routed to the product's own index and Jaeger, so each
+# product keeps its own retention. Metrics all go to the one Prometheus, labelled by product. This server's own
+# containers and housekeeping are the product "observability".
+#
+# Each product's routes, exporters and pipelines are in generated/otel-collector/products.yaml, merged after this file:
+# scripts/generate.sh writes it from PRODUCTS in env/.env (see README.md).
+
+receivers:
+  otlp/forwarded:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4319
+        # Gives the processors the request's headers, the proxy's X-Telemetry-Product among them.
+        include_metadata: true
+
+processors:
+  # The product the proxy derived from the push's token.
+  resource/product:
+    attributes:
+      - key: product
+        from_context: metadata.x-telemetry-product
+        action: upsert
+  # This server's own data: its containers' logs and housekeeping's metric.
+  resource/observability:
+    attributes:
+      - key: product
+        value: observability
+        action: upsert
+      - key: host.name
+        value: observability
+        action: upsert
+
+connectors:
+  # As the shared counts, with the product kept, so each product's services count apart.
+  signal_to_metrics/log-severity:
+    logs:
+      - name: log.records
+        description: Log records a service sent, by level
+        conditions:
+          - resource.attributes["service.name"] != nil
+        include_resource_attributes:
+          - key: service.name
+          - key: product
+        attributes:
+          - key: log.severity
+        sum:
+          value: "1"
+          monotonic: true
+
+exporters:
+  opensearch/observability:
+    http:
+      endpoint: http://opensearch:9200
+    logs_index: otel-logs-observability
+    logs_index_time_format: "yyyy.MM.dd"
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 60s
+    sending_queue:
+      enabled: true
+      queue_size: 100
+
+service:
+  pipelines:
+    # The products' spans, masked, then routed to their product's Jaeger.
+    traces:
+      receivers: [otlp/forwarded]
+      processors: [memory_limiter, resource/product, transform/mask-spans, redaction, batch]
+      exporters: [routing/traces]
+
+    # This server's own OTLP metrics (housekeeping's).
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/observability, batch]
+      exporters: [otlphttp/prometheus]
+    # The products' metrics: their services' and their hosts' and containers'.
+    metrics/products:
+      receivers: [otlp/forwarded]
+      processors: [memory_limiter, resource/product, batch]
+      exporters: [otlphttp/prometheus]
+
+    # Nothing here sends OTLP logs; kept as the shared pipeline, under this server's own index.
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/observability, transform/mask, redaction, batch]
+      exporters: [opensearch/observability]
+    # The products' logs, OTLP from their services and their containers' Docker logs through their agents: named,
+    # filtered and masked as the shared forwarded logs, then routed to their product's index. The edge request counts
+    # come from their reverse proxies' access logs.
+    logs/forwarded:
+      receivers: [otlp/forwarded]
+      processors: [memory_limiter, resource/product, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, redaction, batch]
+      exporters: [routing/logs, signal_to_metrics]
+    # This server's own containers' Docker logs.
+    logs/local:
+      receivers: [fluent_forward]
+      processors: [memory_limiter, resource/observability, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, redaction, batch]
+      exporters: [routing/logs]
+    logs/observability:
+      receivers: [routing/logs]
+      exporters: [opensearch/observability]
+    # Every product's log records, copied before masking; only their counts, by service and product, leave it.
+    logs/severity:
+      receivers: [otlp/forwarded]
+      processors: [memory_limiter, resource/product, transform/log-severity]
+      exporters: [signal_to_metrics/log-severity]

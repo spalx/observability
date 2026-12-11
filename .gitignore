@@ -1,0 +1,8 @@
+# Secrets: every env file and the token map are per machine and never tracked; their examples are.
+env/**/.env
+env/reverse-proxy/tokens.conf
+agent/.env
+.DS_Store
+services/**/.env
+generated/
+env/.env

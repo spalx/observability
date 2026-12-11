@@ -1,0 +1,16 @@
+{
+  "index_patterns": ["otel-logs-*"],
+  "priority": 10,
+  "template": {
+    "settings": {
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "properties": {
+        "attributes": {
+          "type": "flat_object"
+        }
+      }
+    }
+  }
+}

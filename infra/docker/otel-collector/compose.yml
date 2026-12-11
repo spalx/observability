@@ -1,0 +1,19 @@
+services:
+  otel-collector:
+    # The shared config, then this server's: pushes from every product's agent, labelled and routed by product.
+    command: ["--config=/etc/otelcol-contrib/config.yaml", "--config=/etc/otelcol-contrib/central.yaml"]
+    volumes:
+      - ../../../infra/docker/otel-collector/central.yaml:/etc/otelcol-contrib/central.yaml:ro
+    # It reaches the stores, and the reverse proxy reaches it; nothing else is on both networks.
+    networks:
+      - observability-network
+      - edge-network
+    # Docker's daemon forwards this server's own containers' logs here from the host; the host's loopback only.
+    ports:
+      - 127.0.0.1:24224:24224
+
+networks:
+  observability-network:
+    external: true
+  edge-network:
+    external: true

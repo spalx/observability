@@ -1,0 +1,16 @@
+groups:
+  - name: central
+    rules:
+      # Every product's metrics share one store with one size cap; past it, Prometheus drops the oldest blocks of every
+      # product, shortening everyone's history before 30 days.
+      - alert: MetricsStoreNearCap
+        expr: max by (product) (prometheus_tsdb_storage_blocks_bytes{job="prometheus"}) > 0.8 * 30e9
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus holds {{ $value | humanize1024 }}B, past 80% of its 30 GB cap"
+          description: >-
+            Metrics from every product share Prometheus's 30 GB store. Past the cap, the oldest days are deleted for all
+            of them, before 30 days. Check first which product's series grew (prometheus_tsdb_head_series by product in
+            the Telemetry pipeline dashboard), then raise the cap with the volume's room, or cut what that product sends.

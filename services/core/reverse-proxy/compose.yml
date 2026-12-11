@@ -1,0 +1,66 @@
+services:
+  reverse-proxy:
+    mem_limit: 128m
+    image: nginx:1.31.10
+    # Reloads every 12 hours, so a certificate certbot renewed is in use within that time.
+    command: ["sh", "-c", "while :; do sleep 12h; nginx -s reload; done & exec nginx -g 'daemon off;'"]
+    volumes:
+      # Loads before default.conf, so its log format is defined where the server block selects it.
+      - ./log-format.conf:/etc/nginx/conf.d/00-log-format.conf:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # Per machine, untracked: the token map.
+      - ../../../env/reverse-proxy/tokens.conf:/etc/nginx/telemetry/tokens.conf:ro
+      - letsencrypt:/etc/letsencrypt:ro
+      - acme-challenge:/var/www/acme:ro
+    # Docker forwards the access and error logs to the Collector on the host's loopback. Asynchronous: a stopped
+    # Collector never blocks the proxy. docker logs keeps working from Docker's own copy. An access log: the Collector
+    # drops its stdout lines that aren't JSON.
+    labels:
+      logs.access-log: "true"
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: "true"
+        tag: reverse-proxy
+        labels: logs.access-log
+    ports:
+      - 80:80
+      - 443:443
+    networks:
+      - edge-network
+    healthcheck:
+      # nginx accepting connections on :443. It sends no request, so nothing reaches the access log.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/443"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    restart: unless-stopped
+
+  # Renews the certificate through the proxy's port 80 once it is within 30 days of expiry; tries twice a day.
+  certbot:
+    mem_limit: 128m
+    image: certbot/certbot:v5.11.0
+    entrypoint: ["sh", "-c", "while :; do certbot renew --webroot -w /var/www/acme --quiet; sleep 12h; done"]
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - acme-challenge:/var/www/acme
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+
+volumes:
+  # Pinned names: scripts/issue-certificate.sh writes the first certificate into the same volume.
+  letsencrypt:
+    name: observability-letsencrypt
+  acme-challenge:
+    name: observability-acme-challenge
+
+networks:
+  edge-network:
+    external: true

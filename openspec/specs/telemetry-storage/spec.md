@@ -1,0 +1,71 @@
+# telemetry-storage Specification
+
+## Purpose
+TBD - created by archiving change eng-1204-central-observability-server. Update Purpose after archive.
+
+## Requirements
+
+### Requirement: Each product's logs are kept apart, masked, for 14 days or 15 GiB
+The Collector SHALL write each product's logs to that product's own daily indices, `otel-logs-<product>-YYYY.MM.DD`.
+Before writing, it SHALL mask them the same way the shared Collector masks forwarded logs. Personal data is masked,
+query strings are cut, and access log lines that aren't JSON are dropped. Each product's logs SHALL be kept 14 days, or
+until they reach 15 GiB, and then the product's oldest indices are deleted first. Reaching one product's cap SHALL never
+delete another product's indices.
+
+#### Scenario: A Hoam log line holding an email address
+- **WHEN** a Hoam service logs a line holding an email address
+- **THEN** it is stored in `otel-logs-hoam-<today>` with `[EMAIL]` in place of the address
+
+#### Scenario: One product fills its cap
+- **WHEN** one product's logs pass 15 GiB
+- **THEN** that product's oldest index is deleted, and every other product's log indices are untouched
+
+### Requirement: Each product's traces are kept apart, masked, for 7 days or 10 GiB
+Each product SHALL have its own Jaeger, which stores its traces under the product's own index prefix,
+`<product>-jaeger-span-*` and `<product>-jaeger-service-*`. The Collector SHALL mask spans the same way the shared
+Collector does before sending them. Each product's traces SHALL be kept 7 days, or until they reach 10 GiB, without
+deleting another product's traces.
+
+#### Scenario: A Hoam trace
+- **WHEN** a Hoam service sends a span whose URL holds a query string
+- **THEN** Hoam's Jaeger shows the span without the query string, and no other product's Jaeger shows it
+
+### Requirement: Metrics carry their product and are kept 30 days
+Prometheus SHALL store every pushed metric with its `product` label. Metrics SHALL be kept 30 days. The total SHALL
+also be capped at 30 GB, a limit every product shares, and an alert SHALL fire before that cap is reached.
+
+#### Scenario: A Hoam host metric
+- **WHEN** Hoam's agent pushes `node_filesystem_avail_bytes` from the host it calls `hoam-prod`
+- **THEN** Prometheus has `node_filesystem_avail_bytes{product="hoam", instance="hoam-prod"}`
+
+### Requirement: The server's data lives on its volume
+OpenSearch, Prometheus and Alertmanager SHALL keep their data in directories on the server's attached volume, not on
+its root disk. A production run SHALL refuse to start while a data directory is missing or owned by the wrong user.
+
+#### Scenario: The volume isn't mounted
+- **WHEN** the run script starts in production and OpenSearch's data directory doesn't exist
+- **THEN** it starts nothing, and names the directory
+
+### Requirement: The server reports on itself
+The server's own host, containers and observability services SHALL be measured like a product host, with
+`product="observability"` and `instance="observability"`. Its reverse proxy's access and error logs SHALL go to its own
+Collector, and be stored under the same product, 7 days or 2 GiB. The observability services themselves SHALL keep
+logging to Docker's capped `json-file`, so a stopped Collector never hides why it stopped.
+
+#### Scenario: The server's own disk
+- **WHEN** the server's volume fills past the host disk alert's threshold
+- **THEN** the alert fires with `product="observability"`
+
+### Requirement: A log's attributes never make OpenSearch refuse it
+Every log index SHALL store a log's attributes as one `flat_object` field, so that two lines that give the same
+attribute different types are both stored. The attributes' keys SHALL stay searchable by their dotted path. The
+template SHALL be in place before the first log index of a day is created, and SHALL keep the log indices without
+replicas.
+
+#### Scenario: One attribute, two types
+- **WHEN** a product logs `candidate` as `3` in one line and as `anthropic:claude-sonnet-5-5:medium` in another
+- **THEN** both lines are stored, and the Collector drops nothing
+
+#### Scenario: Searching an attribute
+- **WHEN** someone searches the log indices for `attributes.candidate` equal to `anthropic:claude-sonnet-5-5:medium`
+- **THEN** that line is found

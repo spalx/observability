@@ -1,0 +1,8 @@
+# Each product's agent token, and the product name it stands for, one line per product in PRODUCTS (env/.env): copy to
+# env/reverse-proxy/tokens.conf and replace each token with one from: openssl rand -hex 32. The same token goes in that
+# product's agent/.env. A run refuses to start while a product has no token or two share one, and production refuses
+# an example token.
+map $http_authorization $telemetry_product {
+    default "";
+    "Bearer replace-with-the-alpha-token" alpha;
+}

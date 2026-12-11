@@ -1,0 +1,107 @@
+# Runs on a product's host (see README.md): its host and container metrics, its containers' logs and its services' own
+# telemetry, pushed to the central server. Nothing here listens on a public port.
+name: host-agent
+
+# Docker keeps at most three 10 MB files of each of these containers' output. They never log through the agent.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  agent:
+    logging: *logging
+    mem_limit: 256m
+    build:
+      context: .
+    environment:
+      TELEMETRY_ENDPOINT: ${TELEMETRY_ENDPOINT:?set TELEMETRY_ENDPOINT in .env}
+      TELEMETRY_TOKEN: ${TELEMETRY_TOKEN:?set TELEMETRY_TOKEN in .env}
+      HOST_NAME: ${HOST_NAME:?set HOST_NAME in .env}
+    volumes:
+      # The disk queue that holds data while the server is unreachable.
+      - agent-queue:/var/lib/otelcol/queue
+    # Docker's daemon forwards the containers' logs here from the host; the host's loopback only.
+    ports:
+      - 127.0.0.1:24224:24224
+    networks:
+      host-agent-network: {}
+      # The product's services send OTLP to http://otel-collector:4318, the name they use beside a local stack too.
+      product-network:
+        aliases:
+          - otel-collector
+    depends_on:
+      node-exporter:
+        condition: service_healthy
+      cadvisor:
+        condition: service_healthy
+    healthcheck:
+      # The health_check extension answers once the Collector's pipelines are running.
+      test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    restart: unless-stopped
+
+  # The same image and flags as the stack's own node-exporter and cAdvisor.
+  node-exporter:
+    logging: *logging
+    mem_limit: 64m
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.rootfs=/host
+    pid: host
+    volumes:
+      - /:/host:ro
+    networks:
+      - host-agent-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9100/metrics"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    restart: unless-stopped
+
+  cadvisor:
+    logging: *logging
+    mem_limit: 256m
+    image: ghcr.io/google/cadvisor:v0.61.1
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+    privileged: true
+    devices:
+      - /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks:
+      - host-agent-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    restart: unless-stopped
+
+volumes:
+  agent-queue:
+
+networks:
+  host-agent-network:
+    driver: bridge
+  # The product's own Docker network, named in .env.
+  product-network:
+    name: ${AGENT_NETWORK:?set AGENT_NETWORK in .env}
+    external: true

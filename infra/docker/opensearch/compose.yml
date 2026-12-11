@@ -1,0 +1,32 @@
+services:
+  opensearch:
+    networks:
+      - observability-network
+
+  # Prometheus scrapes it over this network.
+  opensearch-exporter:
+    networks:
+      - observability-network
+
+  # Before its first pass, housekeeping applies the log indices' template: a log's attributes are one flat_object
+  # field, so lines that give one attribute different types are all stored, where a per-key mapping would refuse
+  # them. It outranks the shared replicas-only template, so it also sets no replicas.
+  housekeeping:
+    entrypoint:
+      - bash
+      - -c
+      - >-
+        until curl -sf -X PUT -H 'Content-Type: application/json' http://opensearch:9200/_index_template/otel-logs-attributes
+        --data-binary @/otel-logs-attributes.json >/dev/null; do echo "The log index template isn't applied yet; retrying"; sleep 10; done;
+        exec bash /housekeeping.sh
+    volumes:
+      - ../../../infra/docker/opensearch/otel-logs-attributes.json:/otel-logs-attributes.json:ro
+    # Its retention groups, one logs and one traces group per product, come from scripts/generate.sh.
+    environment:
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: http://otel-collector:4318/v1/metrics
+    networks:
+      - observability-network
+
+networks:
+  observability-network:
+    external: true

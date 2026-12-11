@@ -1,0 +1,16 @@
+# Docker keeps at most three 50 MB files of a container's output, then deletes the oldest, so logs can't fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 50m
+    max-file: "3"
+
+services:
+  perses:
+    logging: *logging
+    networks:
+      - observability-network
+
+networks:
+  observability-network:
+    external: true

@@ -1,0 +1,5 @@
+# The vendored instance has no product prefix, so it never runs here: scripts/generate.sh writes one Jaeger per
+# product (generated/jaeger/compose.yml), each with its own index prefix and UI port.
+services:
+  jaeger:
+    profiles: [unused]

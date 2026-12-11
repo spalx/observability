@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  configs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scripts parse
+        run: bash -n scripts/*.sh scripts/inc/*.sh
+
+      - name: Prometheus config and rules
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/infra/docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "$PWD/services/shared/prometheus/rules:/etc/prometheus/rules:ro" \
+            -v "$PWD/infra/docker/prometheus/rules:/etc/prometheus/rules-central:ro" \
+            prom/prometheus:v3.16.0 check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint promtool -w /r -v "$PWD/services/shared/prometheus/rules:/r:ro" \
+            prom/prometheus:v3.16.0 test rules alerts.test.yml
+
+      - name: Collector configs (the server's merged one, and the agent's)
+        run: |
+          docker run --rm \
+            -v "$PWD/services/shared/otel-collector/config.yaml:/c/config.yaml:ro" \
+            -v "$PWD/infra/docker/otel-collector/central.yaml:/c/central.yaml:ro" \
+            otel/opentelemetry-collector-contrib:0.166.0 validate --config=/c/config.yaml --config=/c/central.yaml
+          docker build -q -t agent-ci agent
+          docker run --rm -e HOST_NAME=ci -e TELEMETRY_ENDPOINT=https://telemetry.example.com -e TELEMETRY_TOKEN=ci \
+            agent-ci validate --config=/etc/otelcol-contrib/config.yaml
+
+      - name: Proxy config
+        run: |
+          # Real-length tokens, as production's are: their map keys must fit nginx's hash buckets.
+          sed "s/replace-with-the-hoam-token/$(openssl rand -hex 32)/" \
+            services/core/reverse-proxy/tokens.conf.example > /tmp/tokens.conf
+          mkdir -p /tmp/le/live/telemetry
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=ci" \
+            -keyout /tmp/le/live/telemetry/privkey.pem -out /tmp/le/live/telemetry/fullchain.pem 2>/dev/null
+          docker run --rm \
+            -v "$PWD/services/core/reverse-proxy/log-format.conf:/etc/nginx/conf.d/00-log-format.conf:ro" \
+            -v "$PWD/services/core/reverse-proxy/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -v /tmp/tokens.conf:/etc/nginx/telemetry/tokens.conf:ro \
+            -v /tmp/le:/etc/letsencrypt:ro \
+            nginx:1.31.10 nginx -t
+
+      - name: Log index template is valid JSON
+        run: python3 -m json.tool infra/docker/opensearch/otel-logs-attributes.json >/dev/null
+
+      - name: Compose files
+        run: |
+          source scripts/inc/services.sh
+          source scripts/inc/service-utils.sh
+          for s in "${SHARED_SERVICES[@]}" "${CORE_SERVICES[@]}"; do
+            p="$(service_path "$s")"
+            [[ -f "$p/.env.example" ]] && cp "$p/.env.example" "$p/.env"
+            docker compose $(compose_files "$s" prod) config -q
+          done
+          cp agent/.env.example agent/.env
+          TELEMETRY_TOKEN=ci docker compose -f agent/compose.yml config -q

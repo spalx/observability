@@ -1,0 +1,21 @@
+services:
+  prometheus:
+    # The shared command, with this server's size cap: every product's metrics share it.
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=30GB
+      - --web.enable-otlp-receiver
+      - --enable-feature=created-timestamp-zero-ingestion
+    networks:
+      - observability-network
+    volumes:
+      # This server's config and rules replace and join the shared ones: relative to the shared service's directory.
+      - ../../../infra/docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../../infra/docker/prometheus/rules:/etc/prometheus/rules-central:ro
+      - ../../../generated/prometheus/scrape.d:/etc/prometheus/scrape.d:ro
+
+networks:
+  observability-network:
+    external: true

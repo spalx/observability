@@ -1,0 +1,92 @@
+# Runs on a product's host. Scrapes the host's node-exporter and cAdvisor, receives its containers' logs from Docker's
+# fluentd driver and its services' own OTLP traces, metrics and logs, and pushes everything to the central server.
+# The server masks the logs and spans, and names the product from the token; nothing is masked or labelled here.
+extensions:
+  health_check:
+    # Only the container itself can reach it.
+    endpoint: 127.0.0.1:13133
+  # While the server is unreachable, what the agent holds waits on the host's disk, not in memory.
+  file_storage:
+    directory: /var/lib/otelcol/queue
+    compaction:
+      on_start: true
+      on_rebound: true
+      directory: /var/lib/otelcol/queue
+
+receivers:
+  prometheus:
+    config:
+      scrape_configs:
+        # The server labels a host by instance.
+        - job_name: node
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["node-exporter:9100"]
+          relabel_configs:
+            - target_label: instance
+              replacement: ${env:HOST_NAME}
+        # cAdvisor stamps its own sample times, which Prometheus refuses as out of order once pushed; the scrape's time
+        # is used instead.
+        - job_name: cadvisor
+          scrape_interval: 15s
+          honor_timestamps: false
+          static_configs:
+            - targets: ["cadvisor:8080"]
+          relabel_configs:
+            - target_label: instance
+              replacement: ${env:HOST_NAME}
+  # Docker's daemon forwards each container's output here from the host's loopback, tagged with its logging tag.
+  fluent_forward:
+    endpoint: 0.0.0.0:24224
+  # The product's services send here, on the product's network, as http://otel-collector:4318.
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Refuses data before the container reaches its mem_limit; the services and Docker then drop it.
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+    spike_limit_mib: 50
+  # Lets the server's log search tell which host a line came from.
+  resource:
+    attributes:
+      - key: host.name
+        value: ${env:HOST_NAME}
+        action: upsert
+  batch: {}
+
+exporters:
+  otlphttp:
+    endpoint: ${env:TELEMETRY_ENDPOINT}
+    headers:
+      Authorization: Bearer ${env:TELEMETRY_TOKEN}
+    compression: gzip
+    # While the server is unreachable, each batch is retried for up to 2 hours from a queue on disk, capped at 1 GB,
+    # and sent once it answers; past either limit, the oldest data is dropped.
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 2h
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      sizer: bytes
+      queue_size: 1073741824
+
+service:
+  extensions: [health_check, file_storage]
+  pipelines:
+    metrics:
+      receivers: [prometheus, otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp]
+    logs:
+      receivers: [fluent_forward, otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlphttp]
