@@ -6,6 +6,8 @@ database:
 provisioning:
   folders:
     - /etc/perses/provisioning
+    # Dashboards a stack adds for its own metrics, mounted; a missing folder is skipped.
+    - /etc/perses/provisioning.d
   # Re-applying sooner would undo UI edits within minutes; every deploy recreates the container anyway.
   interval: 24h
 security:

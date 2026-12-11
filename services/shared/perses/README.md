@@ -15,11 +15,12 @@ Perses (pinned) with dashboards over Prometheus, defined as files.
   consumed and produced, and brokers, from a Kafka exporter scraped as job `kafka`), and Postgres (connections,
   transactions, locks, size and the slowest normalized queries, from Postgres exporters scraped as job `postgres`
   with a `service` label), and Reverse proxy (edge requests, statuses and latency per host, from the Collector's
-  `http.server.edge.*` metrics, job `reverse-proxy`), and Business (charges, unsettled charges and reconciliation,
-  carrier operations, and SMS and email deliveries, from the `billing_*`, `sim_provider_*`, `sms_*` and `email_*`
-  metrics those services report). They expect OpenTelemetry
+  `http.server.edge.*` metrics, job `reverse-proxy`). They expect OpenTelemetry
   metrics with `job` set to the service name, and the Collector, Jaeger and Prometheus scraped as jobs `otel-collector`, `jaeger` and
   `prometheus`.
+- **A stack's own dashboards,** such as one over its business metrics, go in a directory mounted at
+  `/etc/perses/provisioning.d`, which Perses provisions besides `provisioning/`, for example as
+  `dashboards/<name>.yaml` in the `Observability` project. Without the mount, only the dashboards here load.
 - **Defined in `provisioning/`:** the files are built into the image and loaded on start. A UI edit
   lasts until the container is recreated. To keep a change, download the dashboard's YAML from the UI
   and commit it.
