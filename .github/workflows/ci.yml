@@ -70,6 +70,18 @@ jobs:
       - name: Log index template is valid JSON
         run: python3 -m json.tool infra/docker/opensearch/otel-logs-attributes.json >/dev/null
 
+      # The Collector must load the generated routes, or a restart can't start it: central.yaml refers to them.
+      - name: The Collector loads every product's routes
+        run: |
+          source scripts/inc/services.sh
+          source scripts/inc/service-utils.sh
+          docker compose $(compose_files otel-collector prod) config --format json | python3 -c '
+          import json, sys
+          s = json.load(sys.stdin)["services"]["otel-collector"]
+          assert "--config=/etc/otelcol-contrib/products.yaml" in s["command"], s["command"]
+          assert any(v["target"] == "/etc/otelcol-contrib/products.yaml" for v in s["volumes"]), s["volumes"]
+          '
+
       - name: Compose files
         run: |
           source scripts/inc/services.sh
