@@ -82,10 +82,14 @@ processors:
           - set(log.attributes["log.severity"], "ERROR") where log.severity_number >= SEVERITY_NUMBER_ERROR and log.severity_number < SEVERITY_NUMBER_FATAL
           - set(log.attributes["log.severity"], "FATAL") where log.severity_number >= SEVERITY_NUMBER_FATAL
 
-  # Personal data and secrets never leave the Collector in a log message. The keys are the personal fields stored
-  # encrypted at rest, and the secrets; a value under one of them is masked in plain JSON and in JSON nested inside a
-  # string. Emails, Israeli mobile numbers, ICCIDs, card numbers and passport-like path segments are masked wherever
-  # they appear.
+  # Personal data and secrets never leave the Collector in a log message. A value under a personal or secret key is
+  # masked in plain JSON and in JSON nested inside a string. Emails, card numbers and passport-like path segments are
+  # masked wherever they appear.
+  #
+  # A stack adds its own keys in OTEL_MASK_EXTRA_KEYS, appended to every key list here: alternatives that each start
+  # with "|", without backslashes, such as "|order_?secret|vin". They match JSON keys as written and route parameters
+  # in any case, so "_?" covers both snake_case and camelCase. Unset, only the keys here are masked. Its own value
+  # patterns go in transform/mask-stack and redaction/stack below.
   #
   # A card number is a Visa, Mastercard, Amex, Discover or Diners prefix at that card's length, as one run of digits
   # or four groups of four; there's no Luhn check, so the prefixes keep transaction ids and timestamps out. It must
@@ -97,11 +101,9 @@ processors:
     log_statements:
       - context: log
         statements:
-          - replace_pattern(body, "\"(firstname|first_name|lastname|last_name|author_name|passport|customer_passport|email|phone|phone_number|test_phone_number|whatsapp_number|sim_number|kept_replace_sim_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|cj_number|card_number|ccno|cvv|mycvv|expdate|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\"$$1\":\"[REDACTED]\"")
-          - replace_pattern(body, "\\\\\"(firstname|first_name|lastname|last_name|author_name|passport|customer_passport|email|phone|phone_number|test_phone_number|whatsapp_number|sim_number|kept_replace_sim_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|cj_number|card_number|ccno|cvv|mycvv|expdate|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code)\\\\\"\\s*:\\s*(\\\\\"(?:[^\"\\\\]|\\\\[^\"])*?\\\\\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\\\"$$1\\\":\\\"[REDACTED]\\\"")
+          - replace_pattern(body, "\"(firstname|first_name|lastname|last_name|passport|email|phone|phone_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|card_number|cvv|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code${env:OTEL_MASK_EXTRA_KEYS})\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\"$$1\":\"[REDACTED]\"")
+          - replace_pattern(body, "\\\\\"(firstname|first_name|lastname|last_name|passport|email|phone|phone_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|card_number|cvv|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code${env:OTEL_MASK_EXTRA_KEYS})\\\\\"\\s*:\\s*(\\\\\"(?:[^\"\\\\]|\\\\[^\"])*?\\\\\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\\\"$$1\\\":\\\"[REDACTED]\\\"")
           - replace_pattern(body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[EMAIL]")
-          - replace_pattern(body, "(?:\\+?972[- ]?|\\b0)5\\d[- ]?\\d{3}[- ]?\\d{4}\\b", "[PHONE]")
-          - replace_pattern(body, "\\b89\\d{17,18}\\b", "[ICCID]")
           - replace_pattern(body, "(\\\\\":\\s*)(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11})\\b", "$${1}\\\"[CARD]\\\"")
           - replace_pattern(body, "(\":\\s*)(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11})\\b", "$${1}\"[CARD]\"")
           - replace_pattern(body, "(^|[^0-9A-Za-z.+])(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11}|(?:4\\d{3}|5[1-5]\\d{2}|2[2-7]\\d{2}|6011|65\\d{2})(?:[ -]\\d{4}){3})\\b", "$${1}[CARD]")
@@ -126,20 +128,20 @@ processors:
           - replace_pattern(attributes["db.query.text"], "^(\\S+)\\s.*$", "$$1") where attributes["db.system"] == "redis" or attributes["db.system.name"] == "redis"
           - replace_pattern(attributes["db.statement"], "^(\\S+)\\s.*$", "$$1") where attributes["db.system"] == "redis" or attributes["db.system.name"] == "redis"
           # JSON carried in any attribute: the same keys as in log messages.
-          - replace_all_patterns(attributes, "value", "\"(firstname|first_name|lastname|last_name|author_name|passport|customer_passport|email|phone|phone_number|test_phone_number|whatsapp_number|sim_number|kept_replace_sim_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|cj_number|card_number|ccno|cvv|mycvv|expdate|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code)\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\"$$1\":\"[REDACTED]\"")
-          - replace_all_patterns(attributes, "value", "\\\\\"(firstname|first_name|lastname|last_name|author_name|passport|customer_passport|email|phone|phone_number|test_phone_number|whatsapp_number|sim_number|kept_replace_sim_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|cj_number|card_number|ccno|cvv|mycvv|expdate|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code)\\\\\"\\s*:\\s*(\\\\\"(?:[^\"\\\\]|\\\\[^\"])*?\\\\\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\\\"$$1\\\":\\\"[REDACTED]\\\"")
+          - replace_all_patterns(attributes, "value", "\"(firstname|first_name|lastname|last_name|passport|email|phone|phone_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|card_number|cvv|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code${env:OTEL_MASK_EXTRA_KEYS})\"\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\"$$1\":\"[REDACTED]\"")
+          - replace_all_patterns(attributes, "value", "\\\\\"(firstname|first_name|lastname|last_name|passport|email|phone|phone_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|card_number|cvv|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code${env:OTEL_MASK_EXTRA_KEYS})\\\\\"\\s*:\\s*(\\\\\"(?:[^\"\\\\]|\\\\[^\"])*?\\\\\"|-?\\d[\\d.eE+-]*|\\{[^{}]*\\})", "\\\"$$1\\\":\\\"[REDACTED]\\\"")
           # Card numbers and passport-like path segments, as in log messages.
           - replace_all_patterns(attributes, "value", "(\\\\\":\\s*)(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11})\\b", "$${1}\\\"[CARD]\\\"")
           - replace_all_patterns(attributes, "value", "(\":\\s*)(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11})\\b", "$${1}\"[CARD]\"")
           - replace_all_patterns(attributes, "value", "(^|[^0-9A-Za-z.+])(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11}|(?:4\\d{3}|5[1-5]\\d{2}|2[2-7]\\d{2}|6011|65\\d{2})(?:[ -]\\d{4}){3})\\b", "$${1}[CARD]")
           - replace_all_patterns(attributes, "value", "/[A-Za-z]{1,2}\\d{6,9}\\b", "/[REDACTED]")
-          # A path segment whose route parameter is named after a masked key (":phoneNumber", ":cjNumber",
+          # A path segment whose route parameter is named after a masked key (":phoneNumber", ":cardNumber",
           # ":passport", in camelCase or snake_case). The route marks such parameters ":*"; each of the first eight
           # positions then masks the path's segment at the same position, and the path is written back.
           - set(cache["route"], attributes["http.route"])
-          - replace_pattern(cache["route"], "/:(?i:(?:first|last|author)_?name|(?:customer_?)?passport|e_?mail|(?:test_?)?phone(?:_?number)?|whatsapp_?number|(?:kept_?replace_?)?sim_?number|company_?(?:name|id)|shipping_?address|ip|user_?agent|(?:credit_?)?card_?number|cj_?number|ccno|(?:my)?cvv|exp_?date|expiry|(?:expire|expiry|exp)_?(?:month|year)|password|(?:access_?|refresh_?)?token|mfa_?code)\\??(/|$)", "/:*$${1}")
+          - replace_pattern(cache["route"], "/:(?i:(?:first|last)_?name|passport|e_?mail|phone(?:_?number)?|company_?(?:name|id)|shipping_?address|ip|user_?agent|(?:credit_?)?card_?number|cvv|expiry|(?:expire|expiry|exp)_?(?:month|year)|password|(?:access_?|refresh_?)?token|mfa_?code${env:OTEL_MASK_EXTRA_KEYS})\\??(/|$)", "/:*$${1}")
           # Twice, because a match takes the "/" a neighbouring parameter starts with.
-          - replace_pattern(cache["route"], "/:(?i:(?:first|last|author)_?name|(?:customer_?)?passport|e_?mail|(?:test_?)?phone(?:_?number)?|whatsapp_?number|(?:kept_?replace_?)?sim_?number|company_?(?:name|id)|shipping_?address|ip|user_?agent|(?:credit_?)?card_?number|cj_?number|ccno|(?:my)?cvv|exp_?date|expiry|(?:expire|expiry|exp)_?(?:month|year)|password|(?:access_?|refresh_?)?token|mfa_?code)\\??(/|$)", "/:*$${1}")
+          - replace_pattern(cache["route"], "/:(?i:(?:first|last)_?name|passport|e_?mail|phone(?:_?number)?|company_?(?:name|id)|shipping_?address|ip|user_?agent|(?:credit_?)?card_?number|cvv|expiry|(?:expire|expiry|exp)_?(?:month|year)|password|(?:access_?|refresh_?)?token|mfa_?code${env:OTEL_MASK_EXTRA_KEYS})\\??(/|$)", "/:*$${1}")
           - set(cache["path"], attributes["url.path"]) where IsMatch(cache["route"], "/:\\*(/|$)")
           - set(cache["path"], attributes["http.target"]) where cache["path"] == nil and IsMatch(cache["route"], "/:\\*(/|$)")
           - replace_pattern(cache["path"], "^/[^/]+", "/[REDACTED]") where IsMatch(cache["route"], "^/:\\*(/|$)")
@@ -157,8 +159,6 @@ processors:
       - context: spanevent
         statements:
           - replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[EMAIL]")
-          - replace_all_patterns(attributes, "value", "(?:\\+?972[- ]?|\\b0)5\\d[- ]?\\d{3}[- ]?\\d{4}\\b", "[PHONE]")
-          - replace_all_patterns(attributes, "value", "\\b89\\d{17,18}\\b", "[ICCID]")
           - replace_all_patterns(attributes, "value", "(^|[^0-9A-Za-z.+])(?:4\\d{12}(?:\\d{3}){0,2}|(?:5[1-5]\\d{2}|222[1-9]|22[3-9]\\d|2[3-6]\\d{2}|27[01]\\d|2720)\\d{12}|3[47]\\d{13}|6(?:011|5\\d{2})\\d{12}|3(?:0[0-5]|[68]\\d)\\d{11}|(?:4\\d{3}|5[1-5]\\d{2}|2[2-7]\\d{2}|6011|65\\d{2})(?:[ -]\\d{4}){3})\\b", "$${1}[CARD]")
           - replace_all_patterns(attributes, "value", "/[A-Za-z]{1,2}\\d{6,9}\\b", "/[REDACTED]")
 
@@ -167,11 +167,18 @@ processors:
   redaction:
     allow_all_keys: true
     blocked_key_patterns:
-      - "^(?:.*\\.)?(?:firstname|first_name|lastname|last_name|author_name|passport|customer_passport|email|phone|phone_number|test_phone_number|whatsapp_number|sim_number|kept_replace_sim_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|cj_number|card_number|ccno|cvv|mycvv|expdate|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code)$"
+      - "^(?:.*\\.)?(?:firstname|first_name|lastname|last_name|passport|email|phone|phone_number|company_name|company_id|shipping_address|ip|user_agent|credit_card_number|card_number|cvv|expiry|(?:expire|expiry|exp)_[a-z]+|password|token|access_token|refresh_token|mfa_code${env:OTEL_MASK_EXTRA_KEYS})$"
     blocked_values:
       - "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"
-      - "(?:\\+?972[- ]?|\\b0)5\\d[- ]?\\d{3}[- ]?\\d{4}\\b"
-      - "\\b89\\d{17,18}\\b"
+    summary: silent
+
+  # A stack's own masking, run after the rules above: they do nothing here. A stack fills them in a config file it
+  # mounts at /etc/otelcol-contrib/stack.yaml, which the Collector merges over this one, for example with statements
+  # that mask its country's phone numbers. Lists there replace these, and maps merge.
+  transform/mask-stack:
+    error_mode: ignore
+  redaction/stack:
+    allow_all_keys: true
     summary: silent
 
 # Request counts and latency, from forwarded access records that carry a status, and each database's last completed
@@ -273,7 +280,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, transform/mask-spans, redaction, batch]
+      processors: [memory_limiter, transform/mask-spans, transform/mask-stack, redaction, redaction/stack, batch]
       exporters: [otlphttp/jaeger]
     metrics:
       receivers: [otlp, otlp/forwarded]
@@ -281,7 +288,7 @@ service:
       exporters: [otlphttp/prometheus]
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, transform/mask, redaction, batch]
+      processors: [memory_limiter, transform/mask, transform/mask-stack, redaction, redaction/stack, batch]
       exporters: [opensearch]
     # The same records as the logs pipeline, copied before masking; only their counts leave it.
     logs/severity:
@@ -290,7 +297,7 @@ service:
       exporters: [signal_to_metrics/log-severity]
     logs/forwarded:
       receivers: [fluent_forward, otlp/forwarded]
-      processors: [memory_limiter, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, redaction, batch]
+      processors: [memory_limiter, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, transform/mask-stack, redaction, redaction/stack, batch]
       exporters: [opensearch, signal_to_metrics]
     metrics/forwarded:
       receivers: [signal_to_metrics]
