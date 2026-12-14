@@ -1,0 +1,30 @@
+# The backup monitor's configuration. Copy to env/backup-monitor/config.yaml.
+#
+# Every folder in a bucket that directly holds files is one backup, found without being listed here. Its newest file
+# is overdue past its allowed age, and too small under half the size of the file before it.
+
+# How often every bucket is listed.
+scan_interval: 5m
+
+# How old a folder's newest file may be: one 12-hour backup run plus an hour.
+default_max_age: 13h
+
+# Folder patterns (shell-style, * also crosses slashes) with another allowed age. The first that matches wins.
+max_age:
+  "*/uploads": 25h
+
+# Folders that are not backups, or whose backups are retired.
+ignore: []
+#  - "archive/*"
+
+# A folder's first path segment is its product. Map a segment here where the product's name differs.
+products: {}
+#  a1: alpha
+
+buckets:
+  - name: bucket_name
+    endpoint: https://some-objectstorage.com
+    region: eu-central-1
+    # The names of the variables in env/backup-monitor/.env holding a key that may only list this bucket.
+    access_key_id_env: BACKUPS_ACCESS_KEY_ID
+    secret_access_key_env: BACKUPS_SECRET_ACCESS_KEY

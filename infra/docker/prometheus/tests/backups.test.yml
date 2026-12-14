@@ -1,0 +1,131 @@
+# promtool test rules backups.test.yml, from this directory. Times start at 0, so a backup stored at Unix time 0 is as
+# old as the evaluation time.
+rule_files:
+  - ../rules/backups.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a backup older than its allowed age alerts; one within it doesn't
+    interval: 1h
+    input_series:
+      - series: 'backup_last_timestamp_seconds{bucket="b",folder="alpha/orders",product="alpha"}'
+        values: '0x20'
+      - series: 'backup_max_age_seconds{bucket="b",folder="alpha/orders",product="alpha"}'
+        values: '46800x20'
+      - series: 'backup_last_timestamp_seconds{bucket="b",folder="beta/uploads",product="beta"}'
+        values: '0x20'
+      - series: 'backup_max_age_seconds{bucket="b",folder="beta/uploads",product="beta"}'
+        values: '90000x20'
+    alert_rule_test:
+      - eval_time: 12h
+        alertname: BackupOverdue
+        exp_alerts: []
+      - eval_time: 14h
+        alertname: BackupOverdue
+        exp_alerts:
+          - exp_labels: {severity: warning, bucket: b, folder: alpha/orders, product: alpha}
+            exp_annotations:
+              summary: "alpha/orders's newest backup is 14h 0m 0s old"
+              description: >-
+                The newest file in b/alpha/orders/ was stored 14h 0m 0s ago, past the 13h 0m 0s its backups may take,
+                so a restore would lose that much. Check first the logs of the backup sidecar that writes this folder
+                for the step that failed (the dump, the encryption or the upload), and whether it is still running.
+                A retired backup is ignored in the backup monitor's configuration.
+
+  - name: an overdue backup resolves once a newer one is stored
+    interval: 1h
+    input_series:
+      - series: 'backup_last_timestamp_seconds{bucket="b",folder="alpha/orders",product="alpha"}'
+        values: '0x14 54000x5'
+      - series: 'backup_max_age_seconds{bucket="b",folder="alpha/orders",product="alpha"}'
+        values: '46800x20'
+    alert_rule_test:
+      - eval_time: 16h
+        alertname: BackupOverdue
+        exp_alerts: []
+
+  - name: a backup under half the size of the one before it alerts; normal variation doesn't
+    interval: 1h
+    input_series:
+      - series: 'backup_last_size_bytes{bucket="b",folder="alpha/orders",product="alpha"}'
+        values: '40960x2'
+      - series: 'backup_previous_size_bytes{bucket="b",folder="alpha/orders",product="alpha"}'
+        values: '41943040x2'
+      - series: 'backup_last_size_bytes{bucket="b",folder="beta/db",product="beta"}'
+        values: '38000000x2'
+      - series: 'backup_previous_size_bytes{bucket="b",folder="beta/db",product="beta"}'
+        values: '40000000x2'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BackupShrank
+        exp_alerts:
+          - exp_labels: {severity: warning, bucket: b, folder: alpha/orders, product: alpha}
+            exp_annotations:
+              summary: "alpha/orders's newest backup is 40kiB, under half of the 40MiB before it"
+              description: >-
+                The newest file in b/alpha/orders/ is 40kiB, and the one before it 40MiB. A dump that shrinks this much
+                is usually empty or cut short, and restoring it would lose the data. Check the backup sidecar's logs
+                for that run, and the database it dumps. The alert resolves when the next backup is a normal size.
+
+  - name: a shrunken backup resolves once the next one is a normal size again
+    interval: 1h
+    input_series:
+      - series: 'backup_last_size_bytes{bucket="b",folder="alpha/orders",product="alpha"}'
+        values: '40960 41943040'
+      - series: 'backup_previous_size_bytes{bucket="b",folder="alpha/orders",product="alpha"}'
+        values: '41943040 40960'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BackupShrank
+        exp_alerts: []
+
+  - name: a bucket that can't be listed for 30 minutes alerts; a short failure doesn't
+    interval: 1m
+    input_series:
+      - series: 'backup_scan_success{bucket="b",job="backup-monitor",instance="backup-monitor:9340",product="observability"}'
+        values: '0x40'
+      - series: 'backup_scan_success{bucket="c",job="backup-monitor",instance="backup-monitor:9340",product="observability"}'
+        values: '0x10 1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: BackupScanFailing
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: BackupScanFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              bucket: b
+              job: backup-monitor
+              instance: backup-monitor:9340
+              product: observability
+            exp_annotations:
+              summary: "The backup monitor can't list bucket b"
+              description: >-
+                The backup monitor hasn't listed bucket b for over 30 minutes, so the backups in it are not watched.
+                Check first the backup-monitor container's logs for the error, usually a credential that was revoked
+                or a key missing from env/backup-monitor/.env.
+
+  - name: a monitor Prometheus can't scrape for 15 minutes alerts
+    interval: 1m
+    input_series:
+      - series: 'up{job="backup-monitor",instance="backup-monitor:9340",product="observability"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BackupMonitorDown
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: BackupMonitorDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: backup-monitor
+              instance: backup-monitor:9340
+              product: observability
+            exp_annotations:
+              summary: "The backup monitor is down"
+              description: >-
+                Prometheus hasn't scraped the backup monitor for over 15 minutes, so no backup is watched. Check first
+                that the backup-monitor container is running and healthy (scripts/run-service.sh backup-monitor prod).

@@ -7,9 +7,15 @@ services/**/.env
 generated/
 env/.env
 env/otel-collector/masking.yaml
+env/backup-monitor/config.yaml
 agent/compose.override.yml
 agent/extra.yaml
 env/prometheus/rules.d/*
 !env/prometheus/rules.d/.gitkeep
 env/perses/provisioning.d/*
 !env/perses/provisioning.d/.gitkeep
+
+# Python caches and coverage data from the backup monitor's tests.
+__pycache__/
+.pytest_cache/
+.coverage

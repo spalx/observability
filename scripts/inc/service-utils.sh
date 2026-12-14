@@ -29,6 +29,20 @@ check_env_files() {
   return "$failed"
 }
 
+# Every untracked file a service mounts must exist, copied from its example.
+check_required_files() {
+  local failed=0 entry service file
+  for entry in "${REQUIRED_FILES[@]}"; do
+    IFS=: read -r service file <<<"$entry"
+    [[ " $* " =~ " ${service} " ]] || continue
+    if [[ ! -f "$file" ]]; then
+      echo "Error: $file is missing; copy it from $file.example" >&2
+      failed=1
+    fi
+  done
+  return "$failed"
+}
+
 # A set data directory must be an absolute path to an existing directory owned by the container's user, so a volume
 # that isn't mounted never lets Docker create the directory on the system disk. Empty means a Docker named volume.
 check_data_dirs() {
@@ -113,6 +127,7 @@ check_run_env() {
   local failed=0
   read_products >/dev/null || return 1
   check_env_files "$@" || failed=1
+  check_required_files "$@" || failed=1
   if [[ "$env" == "prod" ]]; then
     check_data_dirs "$@" || failed=1
   fi

@@ -1,0 +1,58 @@
+# Every backup the backup monitor finds in its buckets, labelled with its bucket, folder and product. The thresholds
+# are the monitor's: each folder's allowed age comes with its metrics.
+groups:
+  - name: backups
+    rules:
+      - alert: BackupOverdue
+        expr: time() - backup_last_timestamp_seconds > backup_max_age_seconds
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.folder }}'s newest backup is {{ $value | humanizeDuration }} old"
+          description: >-
+            The newest file in {{ $labels.bucket }}/{{ $labels.folder }}/ was stored {{ $value | humanizeDuration }}
+            ago, past the {{ with printf "backup_max_age_seconds{bucket='%s',folder='%s'}" $labels.bucket
+            $labels.folder | query }}{{ . | first | value | humanizeDuration }}{{ end }} its backups may take, so a
+            restore would lose that much. Check first the logs of the backup sidecar that writes this folder for the
+            step that failed (the dump, the encryption or the upload), and whether it is still running. A retired
+            backup is ignored in the backup monitor's configuration.
+
+      # Under half: dumps of a live database don't halve between runs, and an empty or cut-short one is far smaller.
+      - alert: BackupShrank
+        expr: backup_last_size_bytes < 0.5 * backup_previous_size_bytes
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $labels.folder }}'s newest backup is {{ $value | humanize1024 }}B, under half of the
+            {{ with printf "backup_previous_size_bytes{bucket='%s',folder='%s'}" $labels.bucket $labels.folder | query
+            }}{{ . | first | value | humanize1024 }}B{{ end }} before it
+          description: >-
+            The newest file in {{ $labels.bucket }}/{{ $labels.folder }}/ is {{ $value | humanize1024 }}B, and the one
+            before it {{ with printf "backup_previous_size_bytes{bucket='%s',folder='%s'}" $labels.bucket
+            $labels.folder | query }}{{ . | first | value | humanize1024 }}B{{ end }}. A dump that shrinks this much is
+            usually empty or cut short, and restoring it would lose the data. Check the backup sidecar's logs for that
+            run, and the database it dumps. The alert resolves when the next backup is a normal size.
+
+      # A monitor that can't see must never look like healthy backups.
+      - alert: BackupScanFailing
+        expr: backup_scan_success == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The backup monitor can't list bucket {{ $labels.bucket }}"
+          description: >-
+            The backup monitor hasn't listed bucket {{ $labels.bucket }} for over 30 minutes, so the backups in it are
+            not watched. Check first the backup-monitor container's logs for the error, usually a credential that was
+            revoked or a key missing from env/backup-monitor/.env.
+      - alert: BackupMonitorDown
+        expr: up{job="backup-monitor"} == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The backup monitor is down"
+          description: >-
+            Prometheus hasn't scraped the backup monitor for over 15 minutes, so no backup is watched. Check first
+            that the backup-monitor container is running and healthy (scripts/run-service.sh backup-monitor prod).

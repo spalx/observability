@@ -39,6 +39,15 @@ jobs:
             prom/prometheus:v3.16.0 check config /etc/prometheus/prometheus.yml
           docker run --rm --entrypoint promtool -w /r -v "$PWD/services/shared/prometheus/rules:/r:ro" \
             prom/prometheus:v3.16.0 test rules alerts.test.yml
+          docker run --rm --entrypoint promtool -w /r/tests -v "$PWD/infra/docker/prometheus:/r:ro" \
+            prom/prometheus:v3.16.0 test rules backups.test.yml
+
+      - name: Backup monitor tests and image
+        run: |
+          docker run --rm -v "$PWD/services/core/backup-monitor:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 \
+            python:3.15.3-slim sh -c 'pip install -q --root-user-action=ignore -r requirements-dev.txt &&
+              python -m pytest -q -p no:cacheprovider'
+          docker build -q -t backup-monitor-ci services/core/backup-monitor
 
       - name: Collector configs (the server's merged one, and the agent's)
         run: |
