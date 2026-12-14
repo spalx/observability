@@ -68,6 +68,16 @@ tests:
                 is usually empty or cut short, and restoring it would lose the data. Check the backup sidecar's logs
                 for that run, and the database it dumps. The alert resolves when the next backup is a normal size.
 
+  - name: a group, which reports no previous size, never fires BackupShrank
+    interval: 1h
+    input_series:
+      - series: 'backup_last_size_bytes{bucket="b",folder="alpha/archive/a",product="alpha"}'
+        values: '1x2'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BackupShrank
+        exp_alerts: []
+
   - name: a shrunken backup resolves once the next one is a normal size again
     interval: 1h
     input_series:

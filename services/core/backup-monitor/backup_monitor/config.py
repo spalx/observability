@@ -7,7 +7,7 @@ import yaml
 
 _DURATION = re.compile(r"^(\d+)([smhd])$")
 _UNITS = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
-_TOP_LEVEL = {"scan_interval", "default_max_age", "max_age", "ignore", "products", "buckets"}
+_TOP_LEVEL = {"scan_interval", "default_max_age", "max_age", "ignore", "groups", "products", "buckets"}
 _BUCKET_KEYS = {"name", "endpoint", "region", "access_key_id_env", "secret_access_key_env"}
 
 
@@ -24,6 +24,8 @@ class Rules:
     # Folder patterns, in order: the first that matches gives the folder's allowed age.
     max_age: dict[str, timedelta] = field(default_factory=dict)
     ignore: list[str] = field(default_factory=list)
+    # Folder patterns whose every subfolder is one backup, named after the shortest folder that matches.
+    groups: list[str] = field(default_factory=list)
     # A folder's first path segment, mapped to the product it belongs to; unmapped, the segment is the product.
     products: dict[str, str] = field(default_factory=dict)
 
@@ -65,6 +67,7 @@ def load_config(path: Path) -> Config:
         default_max_age=parse_duration(raw.get("default_max_age", "13h")),
         max_age={str(pattern): parse_duration(age) for pattern, age in (raw.get("max_age") or {}).items()},
         ignore=[str(pattern) for pattern in raw.get("ignore") or []],
+        groups=[str(pattern) for pattern in raw.get("groups") or []],
         products={str(segment): str(product) for segment, product in (raw.get("products") or {}).items()},
     )
     return Config(

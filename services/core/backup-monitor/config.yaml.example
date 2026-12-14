@@ -13,6 +13,12 @@ default_max_age: 13h
 max_age:
   "*/uploads": 25h
 
+# Backups made of many files spread over dated folders, such as one folder per month: every subfolder of the shortest
+# folder that matches is one backup, named after it. Their files aren't compared by size. Give them an allowed age in
+# max_age too.
+groups: []
+#  - "alpha/archive/*"
+
 # Folders that are not backups, or whose backups are retired.
 ignore: []
 #  - "archive/*"

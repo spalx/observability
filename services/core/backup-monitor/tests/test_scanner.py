@@ -120,3 +120,19 @@ def test_a_bucket_without_credential_names_uses_the_default_credential_chain(
     scanner.scan()
 
     assert value(samples(scanner), "backup_scan_success", bucket="backups") == 1
+
+
+def test_a_scan_reports_one_backup_per_group_across_month_folders(s3) -> None:
+    s3.put_object(Bucket="backups", Key="alpha/archive/a/2026/12/x.gz", Body=b"x" * 900)
+    s3.put_object(Bucket="backups", Key="alpha/archive/a/2027/01/y.gz", Body=b"x" * 70)
+    rules = Rules(groups=["alpha/archive/*"])
+    scanner = Scanner(Config(rules=rules, buckets=[bucket("backups")]), environ=ENV)
+
+    scanner.scan()
+    found = samples(scanner)
+
+    group = {"bucket": "backups", "folder": "alpha/archive/a", "product": "alpha"}
+    folders = {dict(labels)["folder"] for (name, labels) in found if name == "backup_last_size_bytes"}
+    assert folders == {"alpha/archive/a"}
+    assert value(found, "backup_last_size_bytes", **group) == 70
+    assert value(found, "backup_previous_size_bytes", **group) is None

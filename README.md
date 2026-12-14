@@ -112,6 +112,11 @@ configuration maps that segment to.
 | `BackupScanFailing` | a bucket can't be listed for 30 minutes |
 | `BackupMonitorDown` | Prometheus can't scrape the monitor for 15 minutes |
 
+A backup made of many files spread over dated folders, such as one folder per month, goes in `groups`: every
+subfolder of the shortest folder matching a pattern is then one backup, named after that folder. A new month's folder
+joins it, and the old one never goes overdue. Its files are separate files, not successive copies, so a group gets no
+size comparison; give it an allowed age in `max_age` that fits how often it receives files.
+
 A folder that isn't a backup, or whose backups are retired, goes in `ignore`; until then it keeps alerting. Give the
 monitor a key that may only list its bucket, through a bucket policy allowing `s3:ListBucket`, never the backup
 sidecars' key: those can delete backups. Copy both files from `env/backup-monitor/`, then run

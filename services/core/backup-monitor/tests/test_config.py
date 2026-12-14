@@ -33,6 +33,7 @@ default_max_age: 14h
 max_age:
   "*/uploads": 25h
 ignore: ["archive/*"]
+groups: ["cdr/*"]
 products: {a1: alpha}
 buckets:
   - name: backups
@@ -49,6 +50,7 @@ buckets:
     assert config.rules.default_max_age == timedelta(hours=14)
     assert config.rules.max_age == {"*/uploads": timedelta(hours=25)}
     assert config.rules.ignore == ["archive/*"]
+    assert config.rules.groups == ["cdr/*"]
     assert config.rules.products == {"a1": "alpha"}
     [bucket] = config.buckets
     assert (bucket.name, bucket.endpoint, bucket.region) == ("backups", "https://storage.example.com", "eu-central-1")
