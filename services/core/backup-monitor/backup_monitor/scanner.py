@@ -1,13 +1,12 @@
-"""Lists every configured bucket and serves what it found as Prometheus metrics."""
-
 import logging
 import os
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 
 import boto3
+from botocore.client import BaseClient
 from botocore.config import Config as BotoConfig
 from prometheus_client.core import GaugeMetricFamily
 
@@ -28,7 +27,7 @@ class _BucketState:
 
 
 class Scanner:
-    """A Prometheus collector: each scrape serves the last scan, so no scrape waits on object storage."""
+    # A Prometheus collector serving the last scan, so no scrape waits on object storage.
 
     def __init__(
         self,
@@ -42,7 +41,7 @@ class Scanner:
         self._lock = threading.Lock()
         self._state: dict[str, _BucketState] = {}
 
-    def _client(self, bucket: Bucket):
+    def _client(self, bucket: Bucket) -> BaseClient:
         credential = {}
         for setting, env_name in (
             ("aws_access_key_id", bucket.access_key_id_env),
@@ -79,7 +78,7 @@ class Scanner:
             with self._lock:
                 self._state[bucket.name] = state
 
-    def collect(self):
+    def collect(self) -> Iterator[GaugeMetricFamily]:
         with self._lock:
             state = dict(self._state)
         if not state:

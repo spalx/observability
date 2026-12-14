@@ -1,5 +1,3 @@
-"""The monitor's per-machine configuration: which buckets to list and how to judge what is in them."""
-
 import re
 from dataclasses import dataclass, field
 from datetime import timedelta

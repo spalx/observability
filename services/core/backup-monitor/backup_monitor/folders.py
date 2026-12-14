@@ -1,5 +1,3 @@
-"""Groups a bucket's objects into backups: one per folder that directly holds files."""
-
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta

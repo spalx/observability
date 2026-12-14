@@ -107,3 +107,16 @@ def test_before_the_first_scan_nothing_is_reported():
     scanner = Scanner(Config(buckets=[bucket("backups")]), environ=ENV)
 
     assert samples(scanner) == {}
+
+
+def test_a_bucket_without_credential_names_uses_the_default_credential_chain(
+    s3, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    s3.put_object(Bucket="backups", Key="alpha/orders/1.sql.gz", Body=b"x")
+    scanner = Scanner(Config(buckets=[Bucket(name="backups", region="us-east-1")]), environ={})
+
+    scanner.scan()
+
+    assert value(samples(scanner), "backup_scan_success", bucket="backups") == 1

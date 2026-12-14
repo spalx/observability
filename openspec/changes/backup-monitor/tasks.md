@@ -3,9 +3,11 @@
 - [x] 1.1 Test first: grouping objects by folder (newest time and size, the previous size), ignore patterns, allowed
       ages by pattern with the 13-hour default, and product from the first segment or the mapping
 - [x] 1.2 `services/core/backup-monitor/`: the scanner over a paginated listing, a timer and an HTTP metrics endpoint
-      serving the last scan; a failed bucket reports `backup_scan_success 0` and keeps its last folders
-- [x] 1.3 Image (pinned Python and dependencies, non-root), `compose.yml` with a health check and the Collector logging
-      the other services use, `config.yaml.example` and `.env.example`, and `pyproject.toml` for pytest and ruff
+      serving the last scan; a failed bucket reports `backup_scan_success 0` and keeps its last folders; a test starts
+      the module itself and reads its metrics
+- [x] 1.3 Image (pinned Python, dependencies locked from `requirements.in`, non-root), `compose.yml` with a health
+      check and the Collector logging the other services use, `config.yaml.example` and `.env.example`, and
+      `pyproject.toml` for pytest and ruff
 
 ## 2. Server
 
