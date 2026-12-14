@@ -17,6 +17,7 @@ as git subtrees, with what a server for several products needs on top.
 | jaeger-&lt;product&gt; | generated | One Jaeger per product, with its own index prefix and UI port |
 | prometheus | `services/shared/`, plus `infra/docker/prometheus/` | Every product's metrics, labelled `product`, kept 30 days or 30 GB, shared by all products. Alertmanager, node-exporter and cAdvisor for this server too |
 | perses | `services/shared/` | Dashboards, with a Product picker |
+| backup-monitor | `services/core/backup-monitor/` | Lists the products' backup buckets and alerts on a backup that is late or far smaller than the one before it |
 | agent | `agent/` | Runs on each product host; not started here |
 
 ## Products
@@ -70,6 +71,7 @@ Before anything starts, a run checks the following, and changes nothing if one f
 
 - `PRODUCTS` and the tokens, as above.
 - Every service with a `.env.example` has `env/<service>/.env`.
+- `env/backup-monitor/config.yaml` exists.
 - In production, each data directory set in an env file exists and is owned by the container's user.
 - In production, the endpoint's certificate has been issued. Dev puts a self-signed one in its place.
 
@@ -82,6 +84,8 @@ Untracked, per machine:
 | `env/prometheus/.env` | Alertmanager's SMTP settings and recipient, Telegram, the uptime check's heartbeat URL and token, and the data directories `PROMETHEUS_DATA_DIR` and `ALERTMANAGER_DATA_DIR` |
 | `env/opensearch/.env` | `OPENSEARCH_DATA_DIR` |
 | `env/reverse-proxy/tokens.conf` | One `"Bearer <token>" <product>;` line per product |
+| `env/backup-monitor/config.yaml` | The buckets the backup monitor lists, and how it judges them |
+| `env/backup-monitor/.env` | One list-only key per bucket |
 
 A product's own alert rules and dashboards go in two untracked folders, loaded besides the shared ones:
 `env/prometheus/rules.d/*.yml` for Prometheus, and `env/perses/provisioning.d/dashboards/` for Perses. Recreate
@@ -92,6 +96,29 @@ Data directories on a volume of their own: `opensearch/` owned by uid 1000, `pro
 
 Config files are mounted one file at a time, so after `git pull` changes one, recreate the container that mounts it
 (`docker compose -f <files> up -d --force-recreate <service>`).
+
+## Backups
+
+The backup monitor lists every bucket in `env/backup-monitor/config.yaml`, every 5 minutes by default. Every folder in a
+bucket that directly holds files is one backup, found without being configured, so a backup added later is watched
+from its first upload. For each, Prometheus gets the newest file's time and size and the size of the file before it,
+labelled `bucket`, `folder` and `product`. The product is the folder's first path segment, or the product the
+configuration maps that segment to.
+
+| Alert | Fires when |
+|---|---|
+| `BackupOverdue` | a folder's newest file is older than its allowed age: 13 hours, or what a pattern in `max_age` gives it, such as 25 hours for daily backups |
+| `BackupShrank` | a folder's newest file is under half the size of the one before it |
+| `BackupScanFailing` | a bucket can't be listed for 30 minutes |
+| `BackupMonitorDown` | Prometheus can't scrape the monitor for 15 minutes |
+
+A folder that isn't a backup, or whose backups are retired, goes in `ignore`; until then it keeps alerting. Give the
+monitor a key that may only list its bucket, through a bucket policy allowing `s3:ListBucket`, never the backup
+sidecars' key: those can delete backups. Copy both files from `env/backup-monitor/`, then run
+`scripts/run-service.sh backup-monitor prod`; after changing `config.yaml`, recreate the container.
+
+The monitor sees what was stored, not whether it restores, and a folder whose files are all deleted at once disappears
+rather than alerting.
 
 ## The endpoint's certificate
 

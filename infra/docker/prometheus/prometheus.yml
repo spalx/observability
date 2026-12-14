@@ -51,6 +51,13 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9090"]
         labels: {product: observability}
+  # Every backup in the buckets the backup monitor lists. Its own labels win, so each backup keeps the product its
+  # folder names; its scan metrics, which carry none, are this server's.
+  - job_name: backup-monitor
+    honor_labels: true
+    static_configs:
+      - targets: ["backup-monitor:9340"]
+        labels: {product: observability}
   # Cluster status, disk against the watermarks and JVM heap, from the exporter beside OpenSearch.
   - job_name: opensearch
     static_configs:

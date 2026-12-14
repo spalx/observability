@@ -21,6 +21,13 @@ SHARED_SERVICE_REPOS=(
 # This repo's own services, started after the shared ones.
 CORE_SERVICES=(
   reverse-proxy
+  backup-monitor
+)
+
+# Untracked files a service mounts, which a run checks before starting anything: service:path. Without one, Docker
+# would mount an empty directory in its place.
+REQUIRED_FILES=(
+  backup-monitor:env/backup-monitor/config.yaml
 )
 
 # Data directories a production run checks before starting anything: service:setting:owner uid.

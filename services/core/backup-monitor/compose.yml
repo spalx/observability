@@ -1,0 +1,35 @@
+services:
+  backup-monitor:
+    mem_limit: 128m
+    build: .
+    image: backup-monitor:local
+    env_file: .env
+    volumes:
+      # Per machine, untracked: the buckets and how to judge them.
+      - ../../../env/backup-monitor/config.yaml:/etc/backup-monitor/config.yaml:ro
+    # Docker forwards its logs to the Collector on the host's loopback. Asynchronous: a stopped Collector never blocks
+    # it. docker logs keeps working from Docker's own copy.
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: "true"
+        tag: backup-monitor
+    networks:
+      - observability-network
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:9340/metrics', timeout=5)
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    restart: unless-stopped
+
+networks:
+  observability-network:
+    external: true

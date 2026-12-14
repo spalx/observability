@@ -1,0 +1,76 @@
+"""The monitor's per-machine configuration: which buckets to list and how to judge what is in them."""
+
+import re
+from dataclasses import dataclass, field
+from datetime import timedelta
+from pathlib import Path
+
+import yaml
+
+_DURATION = re.compile(r"^(\d+)([smhd])$")
+_UNITS = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
+_TOP_LEVEL = {"scan_interval", "default_max_age", "max_age", "ignore", "products", "buckets"}
+_BUCKET_KEYS = {"name", "endpoint", "region", "access_key_id_env", "secret_access_key_env"}
+
+
+def parse_duration(text: str) -> timedelta:
+    match = _DURATION.match(str(text).strip())
+    if not match:
+        raise ValueError(f"not a duration such as 30m, 13h or 2d: {text!r}")
+    return timedelta(**{_UNITS[match.group(2)]: int(match.group(1))})
+
+
+@dataclass
+class Rules:
+    default_max_age: timedelta = timedelta(hours=13)
+    # Folder patterns, in order: the first that matches gives the folder's allowed age.
+    max_age: dict[str, timedelta] = field(default_factory=dict)
+    ignore: list[str] = field(default_factory=list)
+    # A folder's first path segment, mapped to the product it belongs to; unmapped, the segment is the product.
+    products: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class Bucket:
+    name: str
+    endpoint: str | None = None
+    region: str | None = None
+    # The names of the environment variables holding the credential, never the credential itself.
+    access_key_id_env: str | None = None
+    secret_access_key_env: str | None = None
+
+
+@dataclass
+class Config:
+    scan_interval: timedelta = timedelta(minutes=5)
+    rules: Rules = field(default_factory=Rules)
+    buckets: list[Bucket] = field(default_factory=list)
+
+
+def _refuse_unknown(found: dict, allowed: set[str], where: str) -> None:
+    unknown = sorted(set(found) - allowed)
+    if unknown:
+        raise ValueError(f"unknown setting in {where}: {', '.join(unknown)}")
+
+
+def _bucket(raw: dict) -> Bucket:
+    if not isinstance(raw, dict) or not raw.get("name"):
+        raise ValueError("every bucket needs a name")
+    _refuse_unknown(raw, _BUCKET_KEYS, f"bucket {raw['name']}")
+    return Bucket(**{key: str(value) for key, value in raw.items()})
+
+
+def load_config(path: Path) -> Config:
+    raw = yaml.safe_load(Path(path).read_text()) or {}
+    _refuse_unknown(raw, _TOP_LEVEL, str(path))
+    rules = Rules(
+        default_max_age=parse_duration(raw.get("default_max_age", "13h")),
+        max_age={str(pattern): parse_duration(age) for pattern, age in (raw.get("max_age") or {}).items()},
+        ignore=[str(pattern) for pattern in raw.get("ignore") or []],
+        products={str(segment): str(product) for segment, product in (raw.get("products") or {}).items()},
+    )
+    return Config(
+        scan_interval=parse_duration(raw.get("scan_interval", "5m")),
+        rules=rules,
+        buckets=[_bucket(bucket) for bucket in raw.get("buckets") or []],
+    )
