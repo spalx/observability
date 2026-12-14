@@ -93,3 +93,40 @@ def test_objects_stored_in_the_same_second_are_ordered_by_name():
     [backup] = summarize(objects, Rules())
 
     assert (backup.last_size, backup.previous_size) == (4, 4000)
+
+
+def test_folders_under_a_group_are_one_backup_named_after_the_shortest_matching_folder():
+    objects = [
+        stored("alpha/archive/a/2026/12/x.gz", 30, 951_000),
+        stored("alpha/archive/a/2027/01/y.gz", 2, 72_000),
+        stored("alpha/archive/b/2027/01/z.gz", 3, 10),
+        stored("alpha/orders/1.sql.gz", 1, 10),
+    ]
+    rules = Rules(groups=["alpha/archive/*"], max_age={"alpha/archive/*": timedelta(hours=26)})
+
+    backups = by_folder(summarize(objects, rules))
+
+    assert set(backups) == {"alpha/archive/a", "alpha/archive/b", "alpha/orders"}
+    group = backups["alpha/archive/a"]
+    assert group.last_modified == NOW - timedelta(hours=2)
+    assert group.last_size == 72_000
+    assert group.previous_size is None
+    assert group.max_age == timedelta(hours=26)
+    assert group.product == "alpha"
+    assert backups["alpha/orders"].max_age == timedelta(hours=13)
+
+
+def test_a_group_matching_the_folder_itself_has_no_previous_size():
+    objects = [stored("alpha/archive/1.gz", 2, 100), stored("alpha/archive/2.gz", 1, 1)]
+
+    [backup] = summarize(objects, Rules(groups=["alpha/archive"]))
+
+    assert (backup.folder, backup.last_size, backup.previous_size) == ("alpha/archive", 1, None)
+
+
+def test_an_ignored_folder_under_a_group_stays_ignored():
+    objects = [stored("alpha/archive/a/2027/01/y.gz", 1, 1), stored("alpha/archive/old/2020/01/z.gz", 1, 1)]
+
+    backups = summarize(objects, Rules(groups=["alpha/archive/*"], ignore=["alpha/archive/old/*"]))
+
+    assert [backup.folder for backup in backups] == ["alpha/archive/a"]

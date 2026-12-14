@@ -30,8 +30,18 @@ def _allowed_age(folder: str, rules: Rules) -> timedelta:
     return rules.default_max_age
 
 
+def _group(folder: str, rules: Rules) -> str | None:
+    segments = folder.split("/")
+    for depth in range(1, len(segments) + 1):
+        ancestor = "/".join(segments[:depth])
+        if any(fnmatchcase(ancestor, pattern) for pattern in rules.groups):
+            return ancestor
+    return None
+
+
 def summarize(objects: Iterable[StoredObject], rules: Rules) -> list[Backup]:
     folders: dict[str, list[StoredObject]] = {}
+    groups: set[str] = set()
     for stored in objects:
         folder, _, name = stored.key.rpartition("/")
         # A file at the bucket's root belongs to no backup, and a key ending in a slash only marks a folder.
@@ -39,7 +49,10 @@ def summarize(objects: Iterable[StoredObject], rules: Rules) -> list[Backup]:
             continue
         if any(fnmatchcase(folder, pattern) for pattern in rules.ignore):
             continue
-        folders.setdefault(folder, []).append(stored)
+        group = _group(folder, rules)
+        if group:
+            groups.add(group)
+        folders.setdefault(group or folder, []).append(stored)
 
     backups = []
     for folder, stored in sorted(folders.items()):
@@ -52,7 +65,8 @@ def summarize(objects: Iterable[StoredObject], rules: Rules) -> list[Backup]:
                 product=rules.products.get(segment, segment),
                 last_modified=newest_first[0].last_modified,
                 last_size=newest_first[0].size,
-                previous_size=newest_first[1].size if len(newest_first) > 1 else None,
+                # A group's files are separate files, not successive copies, so their sizes aren't compared.
+                previous_size=newest_first[1].size if len(newest_first) > 1 and folder not in groups else None,
                 max_age=_allowed_age(folder, rules),
             )
         )
