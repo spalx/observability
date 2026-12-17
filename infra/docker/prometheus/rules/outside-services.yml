@@ -1,0 +1,133 @@
+# The outside services the products call over HTTP, from their services' own http_client_request_duration_seconds. A
+# host is outside when its name has a dot and doesn't end in a number, which leaves out container names and addresses.
+#
+# env/prometheus/rules.d/ may name hosts: outside_service_info{server_address, outside_service} gives a host the name
+# alerts and dashboards show, and own_host_info{server_address} leaves out one of the server's own.
+#
+# A call that got no answer has an error_type that isn't a status code, whose form depends on the HTTP client
+# (ECONNRESET, AbortError, a number under 100). It has a status too when the body never arrived after the headers.
+groups:
+  - name: outside-calls
+    rules:
+      # Every outside host called in the last day, with its name: the given one, or the host itself.
+      - record: outside_calls:service:info
+        expr: |
+          (
+            group by (server_address, outside_service) (outside_service_info)
+            or on (server_address)
+            label_replace(
+              group by (server_address) (count_over_time(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+"}[1d])),
+              "outside_service", "$1", "server_address", "(.+)"
+            )
+          )
+          unless on (server_address) own_host_info
+
+      - record: outside_calls:calls:increase15m
+        expr: |
+          sum by (product, server_address) (increase(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+"}[15m] anchored))
+      - record: outside_calls:calls:increase6h
+        expr: |
+          sum by (product, server_address) (increase(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+"}[6h] anchored))
+
+      # Failed calls by kind. Any other answer, a 404 or a refused request among them, is the service working.
+      - record: outside_calls:failed:increase15m
+        expr: |
+          label_replace(sum by (product, server_address) (increase(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type!~"|[1-5][0-9][0-9]"}[15m] anchored)), "failure", "no answer", "", "")
+          or
+          label_replace(sum by (product, server_address) (increase(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type=~"|[1-5][0-9][0-9]", http_response_status_code=~"5.."}[15m] anchored)), "failure", "server error", "", "")
+          or
+          label_replace(sum by (product, server_address) (increase(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type=~"|[1-5][0-9][0-9]", http_response_status_code="429"}[15m] anchored)), "failure", "rate limited", "", "")
+          or
+          label_replace(sum by (product, server_address) (increase(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type=~"|[1-5][0-9][0-9]", http_response_status_code=~"401|403"}[15m] anchored)), "failure", "credentials refused", "", "")
+      - record: outside_calls:failed:increase6h
+        expr: |
+          label_replace(sum by (product, server_address) (increase(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type!~"|[1-5][0-9][0-9]"}[6h] anchored)), "failure", "no answer", "", "")
+          or
+          label_replace(sum by (product, server_address) (increase(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type=~"|[1-5][0-9][0-9]", http_response_status_code=~"5.."}[6h] anchored)), "failure", "server error", "", "")
+          or
+          label_replace(sum by (product, server_address) (increase(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type=~"|[1-5][0-9][0-9]", http_response_status_code="429"}[6h] anchored)), "failure", "rate limited", "", "")
+          or
+          label_replace(sum by (product, server_address) (increase(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type=~"|[1-5][0-9][0-9]", http_response_status_code=~"401|403"}[6h] anchored)), "failure", "credentials refused", "", "")
+
+      # The share of calls failing one way, only while that is far above the near-zero that is usual: over 3 in 15
+      # minutes and over a fifth of the calls, or over half for credentials, since some clients sign in again at every
+      # 401. A host too quiet for that needs 3 failures and nothing else in 6 hours. A product's own rules may read
+      # this series, to stay quiet about an outage that is already named.
+      - record: outside_calls:failing:share
+        expr: |
+          (
+            (
+              outside_calls:failed:increase15m{failure!="credentials refused"}
+                / on (product, server_address) group_left outside_calls:calls:increase15m > 0.2
+              or
+              outside_calls:failed:increase15m
+                / on (product, server_address) group_left outside_calls:calls:increase15m > 0.5
+            )
+            and outside_calls:failed:increase15m > 3
+            or
+            outside_calls:failed:increase6h
+              / on (product, server_address) group_left outside_calls:calls:increase6h == 1
+            and outside_calls:failed:increase6h > 2
+          )
+          * on (server_address) group_left (outside_service) outside_calls:service:info
+
+      # The average, since a percentile can't read past the histogram's top bucket. Only calls that got an answer, and
+      # at least 10 of them.
+      - record: outside_calls:duration_seconds:avg30m
+        expr: |
+          sum by (product, server_address) (increase(http_client_request_duration_seconds_sum{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type=~"|[1-5][0-9][0-9]"}[30m] anchored))
+          / (
+            sum by (product, server_address) (increase(http_client_request_duration_seconds_count{server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type=~"|[1-5][0-9][0-9]"}[30m] anchored))
+            >= 10
+          )
+
+      # The week's median, or what the same time a day ago took if that is more, so a daily batch is usual at its hour.
+      # Both end a day ago: a slowdown isn't its own baseline, and a host without a day of history has none.
+      - record: outside_calls:duration_seconds:usual
+        expr: |
+          max by (product, server_address) (
+            label_replace(quantile_over_time(0.5, outside_calls:duration_seconds:avg30m[7d] offset 1d), "from", "week", "", "")
+            or
+            label_replace(max_over_time(outside_calls:duration_seconds:avg30m[2h] offset 23h), "from", "yesterday", "", "")
+          )
+          and on (product, server_address) quantile_over_time(0.5, outside_calls:duration_seconds:avg30m[7d] offset 1d)
+
+      - alert: OutsideServiceFailing
+        expr: outside_calls:failing:share
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.outside_service }} is failing for {{ $labels.product }}: {{ $value | humanizePercentage }} of recent calls ended in \"{{ $labels.failure }}\""
+          description: >-
+            Calls from {{ $labels.product }} to {{ $labels.outside_service }} ({{ $labels.server_address }}) keep
+            failing with "{{ $labels.failure }}". "No answer" is a timeout or a connection error, "server error" a 5xx,
+            "rate limited" a 429 and "credentials refused" a 401 or 403. Check first the Outside services dashboard for
+            when it started and whether another product sees it too, then the provider's status page. For refused
+            credentials, check the key or certificate {{ $labels.product }} uses.
+          runbook_url: "#outsideservicefailing"
+
+      # A host that is failing is already alerted on.
+      - alert: OutsideServiceSlow
+        expr: |
+          (
+            outside_calls:duration_seconds:avg30m > 1
+            and outside_calls:duration_seconds:avg30m > 3 * outside_calls:duration_seconds:usual
+            unless on (product, server_address) outside_calls:failing:share
+          )
+          * on (server_address) group_left (outside_service) outside_calls:service:info
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $labels.outside_service }} is slow for {{ $labels.product }}: its answers take {{ $value |
+            humanizeDuration }} on average, against a usual {{ with printf
+            "outside_calls:duration_seconds:usual{product='%s',server_address='%s'}" $labels.product
+            $labels.server_address | query }}{{ . | first | value | humanizeDuration }}{{ end }}
+          description: >-
+            {{ $labels.outside_service }} ({{ $labels.server_address }}) has answered {{ $labels.product }} over three
+            times slower than usual for at least 10 minutes. Check first the Outside services dashboard: Answer time for
+            when it started, and Calls per minute for an unusual burst of {{ $labels.product }}'s own, which can wait in
+            line before it is sent. Otherwise it is the provider: check its status page, and what in {{
+            $labels.product }} waits on it.
+          runbook_url: "#outsideserviceslow"

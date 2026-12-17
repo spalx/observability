@@ -1,0 +1,263 @@
+# promtool test rules outside-services.test.yml, from this directory. The names come from the example names file, which
+# this also checks: api.pay.example is Example Pay, crm.alpha.example is the server's own.
+rule_files:
+  - ../rules/outside-services.yml
+  - ../../../../env/prometheus/outside-services.yml.example
+
+evaluation_interval: 1m
+
+tests:
+  - name: a service that stops answering alerts by name, after more than 3 failures
+    interval: 1m
+    input_series:
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
+        values: '0+1x10 10x30'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",error_type="23"}'
+        values: '0x10 1 2 3 4 5 5x25'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: OutsideServiceFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: OutsideServiceFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, product: alpha, server_address: api.pay.example, outside_service: Example Pay, failure: no answer}
+            exp_annotations:
+              summary: "Example Pay is failing for alpha: 33.33% of recent calls ended in \"no answer\""
+              description: &paydown >-
+                Calls from alpha to Example Pay (api.pay.example) keep failing with "no answer". "No answer" is a
+                timeout or a connection error, "server error" a 5xx, "rate limited" a 429 and "credentials refused" a
+                401 or 403. Check first the Outside services dashboard for when it started and whether another product
+                sees it too, then the provider's status page. For refused credentials, check the key or certificate
+                alpha uses.
+              runbook_url: "#outsideservicefailing"
+      - eval_time: 35m
+        alertname: OutsideServiceFailing
+        exp_alerts: []
+
+  - name: every form of no answer counts, with or without a status, summed over clients
+    interval: 1m
+    input_series:
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",error_type="ECONNRESET"}'
+        values: '0 1x10'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",error_type="AbortError"}'
+        values: '0 1x10'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="billing",server_address="api.pay.example",error_type="20"}'
+        values: '0 1x10'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="billing",server_address="api.pay.example",http_response_status_code="200",error_type="23"}'
+        values: '0 1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OutsideServiceFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, product: alpha, server_address: api.pay.example, outside_service: Example Pay, failure: no answer}
+            exp_annotations:
+              summary: "Example Pay is failing for alpha: 100% of recent calls ended in \"no answer\""
+              description: *paydown
+              runbook_url: "#outsideservicefailing"
+
+  - name: an unnamed host's server errors alert under the host, for the product that sees them only
+    interval: 1m
+    input_series:
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.mail.example",http_response_status_code="502",error_type="502"}'
+        values: '0+1x10'
+      - series: 'http_client_request_duration_seconds_count{product="beta",job="orders",server_address="api.mail.example",http_response_status_code="200"}'
+        values: '0+1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OutsideServiceFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, product: alpha, server_address: api.mail.example, outside_service: api.mail.example, failure: server error}
+            exp_annotations:
+              summary: "api.mail.example is failing for alpha: 100% of recent calls ended in \"server error\""
+              description: >-
+                Calls from alpha to api.mail.example (api.mail.example) keep failing with "server error". "No answer"
+                is a timeout or a connection error, "server error" a 5xx, "rate limited" a 429 and "credentials
+                refused" a 401 or 403. Check first the Outside services dashboard for when it started and whether
+                another product sees it too, then the provider's status page. For refused credentials, check the key or
+                certificate alpha uses.
+              runbook_url: "#outsideservicefailing"
+
+  - name: a few failures on a busy service don't alert
+    interval: 1m
+    input_series:
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
+        values: '0+70x15'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="503",error_type="503"}'
+        values: '0+1x15'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OutsideServiceFailing
+        exp_alerts: []
+
+  - name: normal answers never count, declined requests behind a 200 and other 4xx among them
+    interval: 1m
+    input_series:
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
+        values: '0+5x15'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="422",error_type="422"}'
+        values: '0+20x15'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.mail.example",http_response_status_code="404",error_type="404"}'
+        values: '0+20x15'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OutsideServiceFailing
+        exp_alerts: []
+
+  - name: signing in again at an expired token doesn't alert; credentials refused for most calls do
+    interval: 1m
+    input_series:
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
+        values: '0+2x15'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="401",error_type="401"}'
+        values: '0+1x15'
+      - series: 'http_client_request_duration_seconds_count{product="beta",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
+        values: '0+1x15'
+      - series: 'http_client_request_duration_seconds_count{product="beta",job="orders",server_address="api.pay.example",http_response_status_code="403",error_type="403"}'
+        values: '0+3x15'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OutsideServiceFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, product: beta, server_address: api.pay.example, outside_service: Example Pay, failure: credentials refused}
+            exp_annotations:
+              summary: "Example Pay is failing for beta: 75% of recent calls ended in \"credentials refused\""
+              description: >-
+                Calls from beta to Example Pay (api.pay.example) keep failing with "credentials refused". "No answer"
+                is a timeout or a connection error, "server error" a 5xx, "rate limited" a 429 and "credentials
+                refused" a 401 or 403. Check first the Outside services dashboard for when it started and whether
+                another product sees it too, then the provider's status page. For refused credentials, check the key or
+                certificate beta uses.
+              runbook_url: "#outsideservicefailing"
+
+  - name: a quiet service alerts at 3 failures with nothing else in 6 hours, and resolves at the first answer
+    interval: 1h
+    input_series:
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="429",error_type="429"}'
+        values: '0 1 2 3 3 3 3 3'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
+        values: '0 0 0 0 0 1 1 1'
+      - series: 'http_client_request_duration_seconds_count{product="beta",job="orders",server_address="api.pay.example",http_response_status_code="429",error_type="429"}'
+        values: '0 1 1 1 1 1 1 1'
+    promql_expr_test:
+      - expr: outside_calls:failing:share
+        eval_time: 2h
+        exp_samples: []
+      - expr: outside_calls:failing:share
+        eval_time: 3h
+        exp_samples:
+          - labels: 'outside_calls:failing:share{product="alpha",server_address="api.pay.example",outside_service="Example Pay",failure="rate limited"}'
+            value: 1
+      - expr: outside_calls:failing:share
+        eval_time: 5h
+        exp_samples: []
+
+  - name: calls between a product's own services, to an address or to the server's own hosts never alert
+    interval: 1m
+    input_series:
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="billing",error_type="Error"}'
+        values: '0+5x15'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="10.0.0.5",error_type="Error"}'
+        values: '0+5x15'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="crm.alpha.example",error_type="Error"}'
+        values: '0+5x15'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OutsideServiceFailing
+        exp_alerts: []
+    promql_expr_test:
+      - expr: outside_calls:service:info{server_address!~".*pay.*"}
+        eval_time: 15m
+        exp_samples: []
+
+  # A call a minute, 0.2 seconds each for 26 hours, then 2 seconds each.
+  - name: a service that slows down alerts once it has lasted, with its usual time
+    interval: 1m
+    input_series:
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
+        values: '0+1x1620'
+      - series: 'http_client_request_duration_seconds_sum{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
+        values: '0+0.2x1560 314+2x59'
+    alert_rule_test:
+      - eval_time: 1560m
+        alertname: OutsideServiceSlow
+        exp_alerts: []
+      - eval_time: 1580m
+        alertname: OutsideServiceSlow
+        exp_alerts: []
+      - eval_time: 1600m
+        alertname: OutsideServiceSlow
+        exp_alerts:
+          - exp_labels: {severity: warning, product: alpha, server_address: api.pay.example, outside_service: Example Pay}
+            exp_annotations:
+              summary: "Example Pay is slow for alpha: its answers take 2s on average, against a usual 200ms"
+              description: >-
+                Example Pay (api.pay.example) has answered alpha over three times slower than usual for at least 10
+                minutes. Check first the Outside services dashboard: Answer time for when it started, and Calls per
+                minute for an unusual burst of alpha's own, which can wait in line before it is sent. Otherwise it is
+                the provider: check its status page, and what in alpha waits on it.
+              runbook_url: "#outsideserviceslow"
+
+  - name: a service slow at the same time every day, a new one and one with few calls don't alert
+    interval: 1m
+    input_series:
+      # 3 seconds a call, and 20 for an hour from minute 100 and again a day later.
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="batch.example.com",http_response_status_code="200"}'
+        values: '0+1x1620'
+      - series: 'http_client_request_duration_seconds_sum{product="alpha",job="orders",server_address="batch.example.com",http_response_status_code="200"}'
+        values: '0+3x100 320+20x59 1503+3x1379 5660+20x59 6843+3x19'
+      # First called at minute 1500, at 5 seconds.
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="new.example.com",http_response_status_code="200"}'
+        values: '_x1500 0+1x119'
+      - series: 'http_client_request_duration_seconds_sum{product="alpha",job="orders",server_address="new.example.com",http_response_status_code="200"}'
+        values: '_x1500 0+5x119'
+      # A call every 5 minutes: 0.2 seconds each, then 9.
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="quiet.example.com",http_response_status_code="200"}'
+        values: '0+0.2x1620'
+      - series: 'http_client_request_duration_seconds_sum{product="alpha",job="orders",server_address="quiet.example.com",http_response_status_code="200"}'
+        values: '0+0.04x1560 64.2+1.8x59'
+    alert_rule_test:
+      - eval_time: 1590m
+        alertname: OutsideServiceSlow
+        exp_alerts: []
+      - eval_time: 1610m
+        alertname: OutsideServiceSlow
+        exp_alerts: []
+    promql_expr_test:
+      - expr: outside_calls:duration_seconds:avg30m > 4
+        eval_time: 1590m
+        exp_samples:
+          - labels: 'outside_calls:duration_seconds:avg30m{product="alpha",server_address="batch.example.com"}'
+            value: 20
+          - labels: 'outside_calls:duration_seconds:avg30m{product="alpha",server_address="new.example.com"}'
+            value: 5
+
+  - name: timeouts are failures, not slowness, and a failing service isn't also slow
+    interval: 1m
+    input_series:
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
+        values: '0+1x1620'
+      - series: 'http_client_request_duration_seconds_sum{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
+        values: '0+0.2x1560 314+2x59'
+      - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",error_type="AbortError"}'
+        values: '0x1560 1+1x59'
+      - series: 'http_client_request_duration_seconds_sum{product="alpha",job="orders",server_address="api.pay.example",error_type="AbortError"}'
+        values: '0x1560 30+30x59'
+    alert_rule_test:
+      - eval_time: 1600m
+        alertname: OutsideServiceSlow
+        exp_alerts: []
+      - eval_time: 1600m
+        alertname: OutsideServiceFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, product: alpha, server_address: api.pay.example, outside_service: Example Pay, failure: no answer}
+            exp_annotations:
+              summary: "Example Pay is failing for alpha: 50% of recent calls ended in \"no answer\""
+              description: *paydown
+              runbook_url: "#outsideservicefailing"
+    promql_expr_test:
+      - expr: outside_calls:duration_seconds:avg30m
+        eval_time: 1600m
+        exp_samples:
+          - labels: 'outside_calls:duration_seconds:avg30m{product="alpha",server_address="api.pay.example"}'
+            value: 2

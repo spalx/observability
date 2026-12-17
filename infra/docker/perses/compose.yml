@@ -11,6 +11,8 @@ services:
     networks:
       - observability-network
     volumes:
+      # This server's own dashboard, beside the shared ones in the image.
+      - ../../../infra/docker/perses/dashboards/outside-services.yaml:/etc/perses/provisioning/dashboards/outside-services.yaml:ro
       # This server's products' own dashboards: untracked, per machine.
       - ../../../env/perses/provisioning.d:/etc/perses/provisioning.d:ro
 

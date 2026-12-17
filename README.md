@@ -16,7 +16,7 @@ as git subtrees, with what a server for several products needs on top.
 | opensearch | `services/shared/`, plus `infra/docker/opensearch/` | Logs in `otel-logs-<product>-*` and traces in `<product>-jaeger-*`, with retention groups per product. A log's attributes are one `flat_object` field, so no line is refused for giving an attribute another type |
 | jaeger-&lt;product&gt; | generated | One Jaeger per product, with its own index prefix and UI port |
 | prometheus | `services/shared/`, plus `infra/docker/prometheus/` | Every product's metrics, labelled `product`, kept 30 days or 30 GB, shared by all products. Alertmanager, node-exporter and cAdvisor for this server too |
-| perses | `services/shared/` | Dashboards, with a Product picker |
+| perses | `services/shared/`, plus `infra/docker/perses/` | Dashboards, with a Product picker |
 | backup-monitor | `services/core/backup-monitor/` | Lists the products' backup buckets and alerts on a backup that is late or far smaller than the one before it |
 | agent | `agent/` | Runs on each product host; not started here |
 
@@ -88,7 +88,7 @@ Untracked, per machine:
 | `env/backup-monitor/.env` | One list-only key per bucket |
 
 A product's own alert rules and dashboards go in two untracked folders, loaded besides the shared ones:
-`env/prometheus/rules.d/*.yml` for Prometheus, and `env/perses/provisioning.d/dashboards/` for Perses. Recreate
+`env/prometheus/rules.d/*.yml` for Prometheus (names for outside services among them), and `env/perses/provisioning.d/dashboards/` for Perses. Recreate
 Prometheus or Perses after changing them. A product's rules should keep its `product` label, as the shared ones do.
 
 Data directories on a volume of their own: `opensearch/` owned by uid 1000, `prometheus/` and `alertmanager/` by uid
@@ -124,6 +124,32 @@ sidecars' key: those can delete backups. Copy both files from `env/backup-monito
 
 The monitor sees what was stored, not whether it restores, and a folder whose files are all deleted at once disappears
 rather than alerting.
+
+## Outside services
+
+Every HTTP call the products' services make to an outside host is watched, through the
+`http_client_request_duration_seconds` metric OpenTelemetry's HTTP instrumentation reports. No host has to be
+configured. A host counts as outside when its name has a dot and doesn't end in a number, so container names and IP
+addresses are left out.
+
+| Alert | Fires when |
+|---|---|
+| `OutsideServiceFailing` | over 3 calls from a product to a host failed the same way within 15 minutes, and they were over 20% of the calls to it; or, for a quiet host, at least 3 did within 6 hours and no call ended in any other way |
+| `OutsideServiceSlow` | for 10 minutes, a host's average answer time over 30 minutes is over 1 second and over 3 times its usual, with at least 10 answers |
+
+- **Kinds of failure:** `no answer` (a timeout, a connection error, or a body that never arrived), `server error` (5xx),
+  `rate limited` (429) and `credentials refused` (401, 403), which needs over 50% of the calls, since some clients sign
+  in again at every expired token. Any other answer is the service working. An error in the body of a 200 can't be seen
+  here; a product's own rule has to count those.
+- **Usual** is the median of the host's 30-minute averages over a week, or what the same time a day ago took if that was
+  slower, so a daily batch doesn't alert. A host alerts as slow only once it has a day of history.
+- **Names:** copy `env/prometheus/outside-services.yml.example` to `env/prometheus/rules.d/outside-services.yml` to give
+  hosts the names the alerts and the dashboard show, and to leave out the server's own public hosts. Recreate
+  Prometheus after changing it.
+- **The Outside services dashboard** shows each host's success rate, answer time, usual answer time, calls and failed
+  calls by kind.
+- **A product's own rule** about the same outage can yield to this alert by reading `outside_calls:failing:share`
+  `{product, server_address, outside_service, failure}`, which exists only while a host is failing.
 
 ## The endpoint's certificate
 
