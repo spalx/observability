@@ -1,0 +1,173 @@
+kind: Dashboard
+metadata:
+  name: outside-services
+  project: observability
+spec:
+  display:
+    name: Outside services
+  duration: 24h
+  refreshInterval: 1m
+  variables:
+  - kind: ListVariable
+    spec:
+      name: product
+      display:
+        name: Product
+      allowMultiple: false
+      allowAllValue: true
+      customAllValue: .*
+      plugin:
+        kind: PrometheusLabelValuesVariable
+        spec:
+          labelName: product
+          matchers:
+          - 'outside_calls:calls:increase15m'
+  - kind: ListVariable
+    spec:
+      name: service
+      display:
+        name: Outside service
+      allowMultiple: true
+      allowAllValue: true
+      defaultValue: $__all
+      customAllValue: .*
+      plugin:
+        kind: PrometheusPromQLVariable
+        spec:
+          expr: 'group by (outside_service) (outside_calls:calls:increase6h{product=~"$product"} * on (server_address) group_left (outside_service) outside_calls:service:info)'
+          labelName: outside_service
+  panels:
+    success_rate:
+      kind: Panel
+      spec:
+        display:
+          name: Success rate
+          description: 'Share of the calls within 15 minutes that were answered normally. Timeouts, connection errors, 5xx, 429, 401 and 403 count as failed'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: percent-decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: '(1 - (sum by (product, server_address) (outside_calls:failed:increase15m{product=~"$product"}) or 0 * (outside_calls:calls:increase15m{product=~"$product"} > 0)) / (outside_calls:calls:increase15m{product=~"$product"} > 0)) * on (server_address) group_left (outside_service) outside_calls:service:info{outside_service=~"$service"}'
+                seriesNameFormat: '{{product}}: {{outside_service}} ({{server_address}})'
+    failed:
+      kind: Panel
+      spec:
+        display:
+          name: Failed calls
+          description: 'Failed calls within 15 minutes, by kind'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'outside_calls:failed:increase15m{product=~"$product"} * on (server_address) group_left (outside_service) outside_calls:service:info{outside_service=~"$service"}'
+                seriesNameFormat: '{{product}}: {{outside_service}} ({{server_address}}), {{failure}}'
+    answer_time:
+      kind: Panel
+      spec:
+        display:
+          name: Answer time
+          description: 'Average time to an answer over 30 minutes; calls that got none are left out'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: seconds
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'sum by (product, server_address) (increase(http_client_request_duration_seconds_sum{product=~"$product", server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type=~"|[1-5][0-9][0-9]"}[30m] anchored)) / (sum by (product, server_address) (increase(http_client_request_duration_seconds_count{product=~"$product", server_address=~".+[.][a-zA-Z][a-zA-Z0-9-]+", error_type=~"|[1-5][0-9][0-9]"}[30m] anchored)) > 0) * on (server_address) group_left (outside_service) outside_calls:service:info{outside_service=~"$service"}'
+                seriesNameFormat: '{{product}}: {{outside_service}} ({{server_address}})'
+    usual_time:
+      kind: Panel
+      spec:
+        display:
+          name: Usual answer time
+          description: 'What OutsideServiceSlow compares with: the median of the week, or the same time a day ago if that was slower. It starts after a day, for hosts with at least 10 answers in 30 minutes'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: seconds
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'outside_calls:duration_seconds:usual{product=~"$product"} * on (server_address) group_left (outside_service) outside_calls:service:info{outside_service=~"$service"}'
+                seriesNameFormat: '{{product}}: {{outside_service}} ({{server_address}})'
+    calls:
+      kind: Panel
+      spec:
+        display:
+          name: Calls per minute
+          description: 'Calls sent, averaged over 15 minutes'
+        plugin:
+          kind: TimeSeriesChart
+          spec:
+            yAxis:
+              format:
+                unit: decimal
+        queries:
+        - kind: TimeSeriesQuery
+          spec:
+            plugin:
+              kind: PrometheusTimeSeriesQuery
+              spec:
+                query: 'outside_calls:calls:increase15m{product=~"$product"} / 15 * on (server_address) group_left (outside_service) outside_calls:service:info{outside_service=~"$service"}'
+                seriesNameFormat: '{{product}}: {{outside_service}} ({{server_address}})'
+  layouts:
+  - kind: Grid
+    spec:
+      items:
+      - x: 0
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/success_rate'
+      - x: 12
+        y: 0
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/failed'
+      - x: 0
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/answer_time'
+      - x: 12
+        y: 8
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/usual_time'
+      - x: 0
+        y: 16
+        width: 12
+        height: 8
+        content:
+          $ref: '#/spec/panels/calls'

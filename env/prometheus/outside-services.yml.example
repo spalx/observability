@@ -1,0 +1,12 @@
+# Names for the outside hosts the products call. Copy to env/prometheus/rules.d/outside-services.yml, then recreate
+# Prometheus. Without it every alert and dashboard shows the host itself. One line per host: two names for one host stop
+# the outside services' rules. Use letters, digits, spaces and hyphens in a name: the dashboard matches it as a pattern.
+groups:
+  - name: outside-service-names
+    rules:
+      # The name alerts and dashboards show for a host. Several hosts may share one.
+      - {record: outside_service_info, expr: vector(1), labels: {server_address: api.pay.example, outside_service: Example Pay}}
+      - {record: outside_service_info, expr: vector(1), labels: {server_address: reports.pay.example, outside_service: Example Pay}}
+
+      # The server's own public hosts: no alert, and not on the dashboard.
+      - {record: own_host_info, expr: vector(1), labels: {server_address: crm.alpha.example}}
