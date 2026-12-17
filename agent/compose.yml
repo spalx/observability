@@ -46,7 +46,7 @@ services:
       start_interval: 1s
     restart: unless-stopped
 
-  # The same image and flags as the server's own node-exporter (infra/docker/prometheus) and cAdvisor.
+  # The same image and flags as the server's own node-exporter and cAdvisor (services/shared/prometheus).
   node-exporter:
     logging: *logging
     mem_limit: 64m
