@@ -11,7 +11,7 @@ from botocore.config import Config as BotoConfig
 from prometheus_client.core import GaugeMetricFamily
 
 from backup_monitor.config import Bucket, Config
-from backup_monitor.folders import Backup, StoredObject, summarize
+from backup_monitor.folders import Backup, StoredObject, product_of, summarize
 
 log = logging.getLogger(__name__)
 
@@ -78,11 +78,41 @@ class Scanner:
             with self._lock:
                 self._state[bucket.name] = state
 
+    def _known_databases(self) -> Iterator[GaugeMetricFamily]:
+        databases = [entry.database for entry in self._config.expected if entry.database]
+        if not databases:
+            return
+        known = GaugeMetricFamily(
+            "backup_database_known",
+            "1 for a database container whose backup, or the reason it has none, is configured",
+            labels=["product", "instance", "name"],
+        )
+        for database in databases:
+            known.add_metric([database.product, database.instance, database.name], 1)
+        yield known
+
+    def _missing_backups(self, state: Mapping[str, _BucketState]) -> Iterator[GaugeMetricFamily]:
+        folders = [entry.backup for entry in self._config.expected if entry.backup]
+        # A bucket never listed may hold them.
+        if not folders or any(bucket_state.listed_at is None for bucket_state in state.values()):
+            return
+        found = {backup.folder for bucket_state in state.values() for backup in bucket_state.backups}
+        missing = GaugeMetricFamily(
+            "backup_missing", "1 when no bucket holds a file of an expected backup", labels=["folder", "product"]
+        )
+        for folder in folders:
+            missing.add_metric([folder, product_of(folder, self._config.rules)], 0 if folder in found else 1)
+        yield missing
+
     def collect(self) -> Iterator[GaugeMetricFamily]:
+        yield from self._known_databases()
         with self._lock:
             state = dict(self._state)
         if not state:
             return
+        # The first scan is still running.
+        if len(state) == len(self._config.buckets):
+            yield from self._missing_backups(state)
 
         folder_labels = ["bucket", "folder", "product"]
         last_timestamp = GaugeMetricFamily(

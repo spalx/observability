@@ -139,3 +139,89 @@ tests:
               description: >-
                 Prometheus hasn't scraped the backup monitor for over 15 minutes, so no backup is watched. Check first
                 that the backup-monitor container is running and healthy (scripts/run-service.sh backup-monitor prod).
+
+  - name: an expected backup with no file alerts, and resolves once its first file is stored
+    interval: 5m
+    input_series:
+      - series: 'backup_missing{folder="alpha/orders",product="alpha"}'
+        values: '1x6 0x6'
+      - series: 'backup_missing{folder="beta/db",product="beta"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BackupMissing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: BackupMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, folder: alpha/orders, product: alpha}
+            exp_annotations:
+              summary: "alpha/orders has no backup at all"
+              description: >-
+                A backup is expected in alpha/orders/, and no bucket holds a file there, so this data can't be
+                restored. Check first that its backup sidecar is running and the last lines of its logs, usually a
+                storage address, bucket or key that was never filled in. A retired backup is removed from expected in
+                the backup monitor's configuration.
+      - eval_time: 40m
+        alertname: BackupMissing
+        exp_alerts: []
+
+  - name: a running database nobody listed alerts after an hour; a listed one, an exporter and a queue don't
+    interval: 5m
+    input_series:
+      - series: 'up{job="backup-monitor"}'
+        values: '1x30'
+      - series: 'backup_database_known{product="alpha",instance="prod",name="orders-db-1"}'
+        values: '1x30'
+      - series: 'container_last_seen{job="cadvisor",product="alpha",instance="prod",name="orders-db-1",image="postgres:18.6",id="/a"}'
+        values: '0+300x30'
+      - series: 'container_last_seen{job="cadvisor",product="alpha",instance="prod",name="new-db-1",image="mariadb:13.0",id="/b"}'
+        values: '0+300x30'
+      - series: 'container_last_seen{job="cadvisor",product="alpha",instance="web",name="orders-db-1",image="registry.example.com/library/mongo@sha256:ab",id="/c"}'
+        values: '0+300x30'
+      - series: 'container_last_seen{job="cadvisor",product="alpha",instance="prod",name="exp-1",image="quay.io/prometheuscommunity/postgres-exporter:v1",id="/d"}'
+        values: '0+300x30'
+      - series: 'container_last_seen{job="cadvisor",product="alpha",instance="prod",name="queue-1",image="redis:8",id="/e"}'
+        values: '0+300x30'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: DatabaseWithoutBackup
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: DatabaseWithoutBackup
+        exp_alerts:
+          - exp_labels: {severity: warning, product: alpha, instance: prod, name: new-db-1}
+            exp_annotations:
+              summary: "Nothing says how the database new-db-1 on prod is backed up"
+              description: &unlisted >-
+                This database container has run for over an hour, and the backup monitor's configuration doesn't name
+                it, so nobody would notice if it had no backup. Set up a backup for it and list both under expected, or
+                list it there with the reason it needs none.
+          - exp_labels: {severity: warning, product: alpha, instance: web, name: orders-db-1}
+            exp_annotations:
+              summary: "Nothing says how the database orders-db-1 on web is backed up"
+              description: *unlisted
+
+  - name: a monitor that is down makes no database look unlisted
+    interval: 5m
+    input_series:
+      - series: 'up{job="backup-monitor"}'
+        values: '0x30'
+      - series: 'container_last_seen{job="cadvisor",product="alpha",instance="prod",name="orders-db-1",image="postgres:18.6",id="/a"}'
+        values: '0+300x30'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: DatabaseWithoutBackup
+        exp_alerts: []
+
+  - name: a database started for a moment doesn't alert
+    interval: 5m
+    input_series:
+      - series: 'up{job="backup-monitor"}'
+        values: '1x30'
+      - series: 'container_last_seen{job="cadvisor",product="alpha",instance="prod",name="test-db-1",image="postgres:18.6",id="/a"}'
+        values: '0+300x4 stale'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: DatabaseWithoutBackup
+        exp_alerts: []

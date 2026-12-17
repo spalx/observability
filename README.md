@@ -109,6 +109,8 @@ configuration maps that segment to.
 |---|---|
 | `BackupOverdue` | a folder's newest file is older than its allowed age: 13 hours, or what a pattern in `max_age` gives it, such as 25 hours for daily backups |
 | `BackupShrank` | a folder's newest file is under half the size of the one before it |
+| `BackupMissing` | a backup in `expected` has no file in any bucket for 15 minutes |
+| `DatabaseWithoutBackup` | a database container has run for an hour and `expected` doesn't name it |
 | `BackupScanFailing` | a bucket can't be listed for 30 minutes |
 | `BackupMonitorDown` | Prometheus can't scrape the monitor for 15 minutes |
 
@@ -117,13 +119,19 @@ subfolder of the shortest folder matching a pattern is then one backup, named af
 joins it, and the old one never goes overdue. Its files are separate files, not successive copies, so a group gets no
 size comparison; give it an allowed age in `max_age` that fits how often it receives files.
 
+A backup that has never worked stores no file, so it can't be found. List every backup that must exist in `expected`, by
+its folder, with the database container it is of as `<product>/<host>/<container>`. A database without a backup is listed
+with the reason, in `no_backup`. Every running Postgres, MariaDB, MySQL, Percona and MongoDB container on a host with an
+agent alerts until it is listed, so fill the list in before the first deploy. A host without an agent shows no
+containers: list its backups, and its databases are watched only through them.
+
 A folder that isn't a backup, or whose backups are retired, goes in `ignore`; until then it keeps alerting. Give the
 monitor a key that may only list its bucket, through a bucket policy allowing `s3:ListBucket`, never the backup
 sidecars' key: those can delete backups. Copy both files from `env/backup-monitor/`, then run
 `scripts/run-service.sh backup-monitor prod`; after changing `config.yaml`, recreate the container.
 
-The monitor sees what was stored, not whether it restores, and a folder whose files are all deleted at once disappears
-rather than alerting.
+The monitor sees what was stored, not whether it restores, and a folder whose files are all deleted at once
+alerts only if it is in `expected`.
 
 ## Outside services
 

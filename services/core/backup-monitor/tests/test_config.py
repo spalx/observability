@@ -2,7 +2,7 @@ from datetime import timedelta
 
 import pytest
 
-from backup_monitor.config import load_config, parse_duration
+from backup_monitor.config import Database, Expected, load_config, parse_duration
 
 
 @pytest.mark.parametrize(
@@ -81,4 +81,59 @@ def test_an_unknown_setting_is_refused(tmp_path):
     path.write_text("buckets: []\nmax_ages: {}\n")
 
     with pytest.raises(ValueError, match="max_ages"):
+        load_config(path)
+
+
+def write_expected(tmp_path, entries, extra=""):
+    path = tmp_path / "config.yaml"
+    path.write_text(f"expected:\n{entries}\n{extra}")
+    return path
+
+
+def test_expected_backups_and_databases(tmp_path):
+    path = write_expected(
+        tmp_path,
+        """
+  - backup: alpha/orders
+    database: alpha/prod/orders-db-1
+  - backup: alpha/uploads
+  - database: alpha/prod/cache-db-1
+    no_backup: rebuilt from the archive
+""",
+    )
+
+    orders, uploads, cache = load_config(path).expected
+
+    assert orders == Expected(backup="alpha/orders", database=Database("alpha", "prod", "orders-db-1"))
+    assert uploads == Expected(backup="alpha/uploads")
+    assert cache == Expected(database=Database("alpha", "prod", "cache-db-1"), no_backup="rebuilt from the archive")
+
+
+@pytest.mark.parametrize(
+    "entries, message",
+    [
+        ("  - database: alpha/prod/db-1", "alpha/prod/db-1"),
+        ("  - {database: alpha/prod/db-1, no_backup: ''}", "alpha/prod/db-1"),
+        ("  - {backup: alpha/db, database: alpha/prod/db-1, no_backup: rebuilt}", "alpha/prod/db-1"),
+        ("  - {no_backup: rebuilt}", "no_backup"),
+        ("  - {backup: alpha/db, database: db-1}", "db-1"),
+        ("  - {backup: alpha/db, database: alpha//db-1}", "alpha//db-1"),
+        ("  - {backup: alpha/db, container: db-1}", "container"),
+        ("  - alpha/db", "alpha/db"),
+        ("  - {backup: alpha/db}\n  - {backup: alpha/db}", "alpha/db"),
+        (
+            "  - {backup: alpha/a, database: alpha/prod/db-1}\n  - {backup: alpha/b, database: alpha/prod/db-1}",
+            "alpha/prod/db-1",
+        ),
+    ],
+)
+def test_an_expected_entry_that_decides_nothing_or_twice_is_refused(tmp_path, entries, message):
+    with pytest.raises(ValueError, match=message):
+        load_config(write_expected(tmp_path, entries))
+
+
+def test_an_expected_backup_that_is_ignored_is_refused(tmp_path):
+    path = write_expected(tmp_path, "  - backup: alpha/old-db", 'ignore: ["alpha/old-*"]')
+
+    with pytest.raises(ValueError, match="alpha/old-db"):
         load_config(path)
