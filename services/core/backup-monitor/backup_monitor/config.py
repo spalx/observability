@@ -1,13 +1,15 @@
 import re
 from dataclasses import dataclass, field
 from datetime import timedelta
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import yaml
 
 _DURATION = re.compile(r"^(\d+)([smhd])$")
 _UNITS = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
-_TOP_LEVEL = {"scan_interval", "default_max_age", "max_age", "ignore", "groups", "products", "buckets"}
+_TOP_LEVEL = {"scan_interval", "default_max_age", "max_age", "ignore", "groups", "products", "buckets", "expected"}
+_EXPECTED_KEYS = {"backup", "database", "no_backup"}
 _BUCKET_KEYS = {"name", "endpoint", "region", "access_key_id_env", "secret_access_key_env"}
 
 
@@ -40,11 +42,31 @@ class Bucket:
     secret_access_key_env: str | None = None
 
 
+@dataclass(frozen=True)
+class Database:
+    # A database's container, as the host's container metrics label it.
+    product: str
+    instance: str
+    name: str
+
+    def __str__(self) -> str:
+        return f"{self.product}/{self.instance}/{self.name}"
+
+
+@dataclass(frozen=True)
+class Expected:
+    # The folder of a backup that must exist, the database it is of, or why a database has none.
+    backup: str | None = None
+    database: Database | None = None
+    no_backup: str | None = None
+
+
 @dataclass
 class Config:
     scan_interval: timedelta = timedelta(minutes=5)
     rules: Rules = field(default_factory=Rules)
     buckets: list[Bucket] = field(default_factory=list)
+    expected: list[Expected] = field(default_factory=list)
 
 
 def _refuse_unknown(found: dict, allowed: set[str], where: str) -> None:
@@ -58,6 +80,39 @@ def _bucket(raw: dict) -> Bucket:
         raise ValueError("every bucket needs a name")
     _refuse_unknown(raw, _BUCKET_KEYS, f"bucket {raw['name']}")
     return Bucket(**{key: str(value) for key, value in raw.items()})
+
+
+def _database(text: str) -> Database:
+    parts = text.split("/")
+    if len(parts) != 3 or not all(parts):
+        raise ValueError(f"not a database container as <product>/<host>/<container>: {text!r}")
+    return Database(*parts)
+
+
+def _expected(raw: object) -> Expected:
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError(f"not an expected backup or database: {raw!r}")
+    _refuse_unknown(raw, _EXPECTED_KEYS, f"expected {raw.get('backup') or raw.get('database')}")
+    backup, database, reason = (str(raw.get(key) or "") for key in ("backup", "database", "no_backup"))
+    if reason and not database:
+        raise ValueError(f"no_backup without the database it is about: {reason!r}")
+    if bool(backup) == bool(reason):
+        raise ValueError(f"expected {database or raw!r} needs either its backup's folder or a no_backup reason")
+    return Expected(backup=backup or None, database=_database(database) if database else None, no_backup=reason or None)
+
+
+def _all_expected(raw: list, rules: Rules) -> list[Expected]:
+    entries = [_expected(entry) for entry in raw]
+    seen = set()
+    for entry in entries:
+        for value in (entry.backup, entry.database):
+            if value and value in seen:
+                raise ValueError(f"expected twice: {value}")
+            seen.add(value)
+        # Never listed, so it would be missing for good.
+        if entry.backup and any(fnmatchcase(entry.backup, pattern) for pattern in rules.ignore):
+            raise ValueError(f"expected and ignored: {entry.backup}")
+    return entries
 
 
 def load_config(path: Path) -> Config:
@@ -74,4 +129,5 @@ def load_config(path: Path) -> Config:
         scan_interval=parse_duration(raw.get("scan_interval", "5m")),
         rules=rules,
         buckets=[_bucket(bucket) for bucket in raw.get("buckets") or []],
+        expected=_all_expected(raw.get("expected") or [], rules),
     )

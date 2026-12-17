@@ -17,6 +17,38 @@ groups:
             step that failed (the dump, the encryption or the upload), and whether it is still running. A retired
             backup is ignored in the backup monitor's configuration.
 
+      # A backup is found by its first file, so one that never worked is only known from the list of expected backups.
+      - alert: BackupMissing
+        expr: backup_missing == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.folder }} has no backup at all"
+          description: >-
+            A backup is expected in {{ $labels.folder }}/, and no bucket holds a file there, so this data can't be
+            restored. Check first that its backup sidecar is running and the last lines of its logs, usually a storage
+            address, bucket or key that was never filled in. A retired backup is removed from expected in the backup
+            monitor's configuration.
+
+      # A database is told by its image's name, from any registry. While the monitor is down no database looks listed, so
+      # this one waits for it.
+      - alert: DatabaseWithoutBackup
+        expr: >-
+          max by (product, instance, name) (container_last_seen{job="cadvisor",
+          image=~"(.*/)?(postgres|postgis|mariadb|mysql|percona|mongo)([:@].*)?"})
+          unless on (product, instance, name) backup_database_known
+          and on () (up{job="backup-monitor"} == 1)
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nothing says how the database {{ $labels.name }} on {{ $labels.instance }} is backed up"
+          description: >-
+            This database container has run for over an hour, and the backup monitor's configuration doesn't name it, so
+            nobody would notice if it had no backup. Set up a backup for it and list both under expected, or list it
+            there with the reason it needs none.
+
       # Under half: dumps of a live database don't halve between runs, and an empty or cut-short one is far smaller.
       - alert: BackupShrank
         expr: backup_last_size_bytes < 0.5 * backup_previous_size_bytes

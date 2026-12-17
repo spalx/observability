@@ -23,6 +23,24 @@ groups: []
 ignore: []
 #  - "archive/*"
 
+# The backups that must exist, so one that never worked alerts too, and every database container on the products' hosts as
+# <product>/<host>/<container>: its backup, or why it has none. A running database missing here alerts.
+expected: []
+#  - backup: alpha/orders
+#    database: alpha/prod/orders-db-1
+#  - backup: alpha/uploads
+#  - database: alpha/prod/cache-db-1
+#    no_backup: rebuilt from the archived files
+
+# The backups that must exist, so one that never worked alerts too, and every database container on the products' hosts as
+# <product>/<host>/<container>: its backup, or why it has none. A running database missing here alerts.
+expected: []
+#  - backup: alpha/orders
+#    database: alpha/prod/orders-db-1
+#  - backup: alpha/uploads
+#  - database: alpha/prod/cache-db-1
+#    no_backup: rebuilt from the archived files
+
 # A folder's first path segment is its product. Map a segment here where the product's name differs.
 products: {}
 #  a1: alpha

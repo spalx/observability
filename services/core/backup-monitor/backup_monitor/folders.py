@@ -39,6 +39,11 @@ def _group(folder: str, rules: Rules) -> str | None:
     return None
 
 
+def product_of(folder: str, rules: Rules) -> str:
+    segment = folder.split("/", 1)[0]
+    return rules.products.get(segment, segment)
+
+
 def summarize(objects: Iterable[StoredObject], rules: Rules) -> list[Backup]:
     folders: dict[str, list[StoredObject]] = {}
     groups: set[str] = set()
@@ -58,11 +63,10 @@ def summarize(objects: Iterable[StoredObject], rules: Rules) -> list[Backup]:
     for folder, stored in sorted(folders.items()):
         # Within one second the name decides: the backup images name each file after its time.
         newest_first = sorted(stored, key=lambda item: (item.last_modified, item.key), reverse=True)
-        segment = folder.split("/", 1)[0]
         backups.append(
             Backup(
                 folder=folder,
-                product=rules.products.get(segment, segment),
+                product=product_of(folder, rules),
                 last_modified=newest_first[0].last_modified,
                 last_size=newest_first[0].size,
                 # A group's files are separate files, not successive copies, so their sizes aren't compared.
