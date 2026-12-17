@@ -12,6 +12,8 @@ default_max_age: 13h
 # Folder patterns (shell-style, * also crosses slashes) with another allowed age. The first that matches wins.
 max_age:
   "*/uploads": 25h
+#  "restore-test/*": 30d  # the results of monthly restore tests
+#  "restore-test/*": 30d  # the results of monthly restore tests
 
 # Backups made of many files spread over dated folders, such as one folder per month: every subfolder of the shortest
 # folder that matches is one backup, named after it. Their files aren't compared by size. Give them an allowed age in

@@ -1,0 +1,3 @@
+- [x] 1. Test first: promtool cases for a late result, a missing one, and both backup alerts leaving them out
+- [x] 2. The rules
+- [x] 3. The README and `config.yaml.example`

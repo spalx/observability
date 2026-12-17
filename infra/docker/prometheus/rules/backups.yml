@@ -4,7 +4,7 @@ groups:
   - name: backups
     rules:
       - alert: BackupOverdue
-        expr: time() - backup_last_timestamp_seconds > backup_max_age_seconds
+        expr: time() - backup_last_timestamp_seconds{folder!~"restore-test/.+"} > backup_max_age_seconds
         labels:
           severity: warning
         annotations:
@@ -19,7 +19,7 @@ groups:
 
       # A backup is found by its first file, so one that never worked is only known from the list of expected backups.
       - alert: BackupMissing
-        expr: backup_missing == 1
+        expr: backup_missing{folder!~"restore-test/.+"} == 1
         for: 15m
         labels:
           severity: warning
@@ -30,6 +30,23 @@ groups:
             restored. Check first that its backup sidecar is running and the last lines of its logs, usually a storage
             address, bucket or key that was never filled in. A retired backup is removed from expected in the backup
             monitor's configuration.
+
+      # A restore test stores a file under restore-test/ each time a backup passes, so an old file is a backup that has
+      # stopped proving itself. Late or never there, it is the same problem.
+      - alert: RestoreTestOverdue
+        expr: >-
+          max by (folder, product) (time() - backup_last_timestamp_seconds{folder=~"restore-test/.+"}
+          > backup_max_age_seconds)
+          or backup_missing{folder=~"restore-test/.+"} == 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.folder }}: no restore test of this backup has passed in the time allowed"
+          description: >-
+            The backup named after restore-test/ hasn't been shown to restore for longer than it may take, so it may not
+            be usable when it is needed. Check first the log of the restore test on its server (journalctl -u
+            restore-test) for the last failure, or whether that server still runs it.
 
       # A database is told by its image's name, from any registry. While the monitor is down no database looks listed, so
       # this one waits for it.
