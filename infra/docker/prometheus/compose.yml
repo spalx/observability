@@ -18,6 +18,29 @@ services:
       # This server's products' own rules: untracked, per machine.
       - ../../../env/prometheus/rules.d:/etc/prometheus/rules.d:ro
 
+  # Reads this server's own network counters, not its container's: the same as agent/compose.yml, which explains it.
+  node-exporter:
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        ln -s /host/proc/1 /host/proc/[!0-9]* /procfs/
+        ln -sfn 1 /procfs/self
+        ln -sfn 1/net /procfs/net
+        exec /bin/node_exporter "$$@"
+      - node_exporter
+    command:
+      - --path.rootfs=/host
+      - --path.procfs=/procfs
+      - --path.sysfs=/host/sys
+      - --no-collector.netdev.netlink
+      - --no-collector.arp.netlink
+      - --no-collector.conntrack
+      - --collector.netdev.device-exclude=^veth
+      - --collector.netclass.ignored-devices=^veth
+    tmpfs:
+      - /procfs:mode=1777
+
 networks:
   observability-network:
     external: true
