@@ -175,6 +175,11 @@ On the product's network the agent is `otel-collector`: the product's services s
 `fluentd-async`. While the server is unreachable, the agent queues on disk, up to 1 GB and 2 hours, and sends in order
 once it answers.
 
+The host's network metrics, here and on the server, count the host's own interfaces and connections, as its
+`/proc/1/net` does. Containers' `veth` interfaces are left out (cAdvisor reports each container's traffic), and
+connection tracking isn't reported, since the exporter can read only its own container's. The exporter's port is open
+only on the agent's private network.
+
 ## Updating the shared services
 
 `scripts/update-subtrees.sh` pulls each from its repository. They are changed there, never here.
