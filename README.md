@@ -111,6 +111,7 @@ configuration maps that segment to.
 | `BackupShrank` | a folder's newest file is under half the size of the one before it |
 | `BackupMissing` | a backup in `expected` has no file in any bucket for 15 minutes |
 | `DatabaseWithoutBackup` | a database container has run for an hour and `expected` doesn't name it |
+| `RestoreTestOverdue` | the newest result of a restore test is older than its allowed age, or one in `expected` isn't there |
 | `BackupScanFailing` | a bucket can't be listed for 30 minutes |
 | `BackupMonitorDown` | Prometheus can't scrape the monitor for 15 minutes |
 
@@ -130,7 +131,11 @@ monitor a key that may only list its bucket, through a bucket policy allowing `s
 sidecars' key: those can delete backups. Copy both files from `env/backup-monitor/`, then run
 `scripts/run-service.sh backup-monitor prod`; after changing `config.yaml`, recreate the container.
 
-The monitor sees what was stored, not whether it restores, and a folder whose files are all deleted at once
+A restore test that stores a file in `restore-test/<backup's folder>/` each time a backup passes is watched too, such as the
+one in [spalx/backup-db](https://github.com/spalx/backup-db). Give `restore-test/*` its own age in `max_age`, and list each
+result in `expected`, so a test that has never passed alerts.
+
+Otherwise the monitor sees what was stored, not whether it restores, and a folder whose files are all deleted at once
 alerts only if it is in `expected`.
 
 ## Outside services

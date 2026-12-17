@@ -29,7 +29,7 @@ carry the `product` label: the folder's first path segment, or the product the c
 ### Requirement: A late backup alerts
 When a watched folder's newest object is older than its allowed age, `BackupOverdue` SHALL fire naming the product
 and folder. The allowed age SHALL be 13 hours, unless the configuration gives a pattern matching the folder another.
-The alert SHALL resolve once a newer backup appears.
+The alert SHALL resolve once a newer backup appears. It SHALL not fire for a folder under `restore-test/`.
 
 #### Scenario: Backups stop
 - **WHEN** the newest object in `alpha/orders/` is 14 hours old and no allowed age is configured for it
@@ -90,7 +90,7 @@ for it.
 The configuration SHALL list the backups that must exist, each by its folder. When every configured bucket has been
 listed at least once and no bucket holds a file for an expected backup, `BackupMissing` SHALL fire after 15 minutes,
 naming the product and folder. It SHALL resolve once a file appears. An expected backup that an ignore pattern matches
-SHALL be refused at start.
+SHALL be refused at start. `BackupMissing` SHALL not fire for a folder under `restore-test/`.
 
 #### Scenario: A backup that has never worked
 - **WHEN** `alpha/orders` is expected and no file was ever stored in `alpha/orders/`
@@ -125,3 +125,16 @@ monitor can't be scraped.
 #### Scenario: An entry that decides nothing
 - **WHEN** an entry names a database and gives neither a backup nor a reason
 - **THEN** the monitor refuses to start, naming the database
+
+### Requirement: A restore test that no longer passes alerts
+A file under `restore-test/` SHALL be taken as the result of a passed restore test of the backup whose folder follows in
+its path. `RestoreTestOverdue` SHALL fire when the newest is older than its allowed age, or when an expected one has been
+missing for 15 minutes, naming the folder. It SHALL resolve once a test passes.
+
+#### Scenario: Tests keep failing
+- **WHEN** 30 days are allowed and the newest file in `restore-test/alpha/orders/` is 31 days old
+- **THEN** `RestoreTestOverdue` fires with `folder="restore-test/alpha/orders"`, and `BackupOverdue` doesn't
+
+#### Scenario: A test that has never passed
+- **WHEN** `restore-test/alpha/orders` is expected and holds no file
+- **THEN** `RestoreTestOverdue` fires after 15 minutes, and `BackupMissing` doesn't

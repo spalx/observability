@@ -225,3 +225,39 @@ tests:
       - eval_time: 90m
         alertname: DatabaseWithoutBackup
         exp_alerts: []
+
+  - name: a restore test that stopped passing, or never passed, alerts under its own name
+    interval: 5m
+    input_series:
+      - series: 'backup_last_timestamp_seconds{bucket="b",folder="restore-test/alpha/orders",product="restore-test"}'
+        values: '0x9000'
+      - series: 'backup_max_age_seconds{bucket="b",folder="restore-test/alpha/orders",product="restore-test"}'
+        values: '2592000x9000'
+      - series: 'backup_missing{folder="restore-test/alpha/orders",product="restore-test"}'
+        values: '0x9000'
+      - series: 'backup_missing{folder="restore-test/beta/db",product="restore-test"}'
+        values: '0x8700 1x300'
+    alert_rule_test:
+      - eval_time: 29d
+        alertname: RestoreTestOverdue
+        exp_alerts: []
+      - eval_time: 31d
+        alertname: RestoreTestOverdue
+        exp_alerts:
+          - exp_labels: {severity: warning, folder: restore-test/alpha/orders, product: restore-test}
+            exp_annotations:
+              summary: "restore-test/alpha/orders: no restore test of this backup has passed in the time allowed"
+              description: &untested >-
+                The backup named after restore-test/ hasn't been shown to restore for longer than it may take, so it may
+                not be usable when it is needed. Check first the log of the restore test on its server (journalctl -u
+                restore-test) for the last failure, or whether that server still runs it.
+          - exp_labels: {severity: warning, folder: restore-test/beta/db, product: restore-test}
+            exp_annotations:
+              summary: "restore-test/beta/db: no restore test of this backup has passed in the time allowed"
+              description: *untested
+      - eval_time: 31d
+        alertname: BackupOverdue
+        exp_alerts: []
+      - eval_time: 31d
+        alertname: BackupMissing
+        exp_alerts: []
