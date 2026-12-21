@@ -223,6 +223,22 @@ The host's network metrics, here and on the server, count the host's own interfa
 connection tracking isn't reported, since the exporter can read only its own container's. The exporter's port is open
 only on the agent's private network.
 
+## What runs in the containers
+
+The agent, and this server through its own Prometheus files, run Falco (`agent/falco/`): it watches every process that
+starts in the host's containers, and only watches, never blocks. It needs a kernel with BTF (`/sys/kernel/btf/vmlinux`),
+which every Ubuntu kernel since 20.10 has, and no kernel module.
+
+- **Rules:** Falco's stock rules, and ours in `agent/falco/rules.yaml`: a shell or a download tool (`sh`, `curl`, `wget`,
+  `nc`...) started by a container's own program, such as a web server. What Docker starts from outside, `docker exec`
+  and health checks, doesn't count. The stock "Drop and execute new binary in container" covers a program run that
+  wasn't in the image.
+- **Each match** is a log line (JSON) sent to the agent like any container's output, with the container, command line
+  and parent. **Its counter** is `falcosecurity_falco_rules_matches_total{rule_name}`, scraped as job `falco`; a rule's
+  counter appears at its first match.
+- **Normal work that matches** is excluded in `agent/falco/rules.yaml`, by container and command, never by turning the
+  rule off.
+
 ## Updating the shared services
 
 `scripts/update-subtrees.sh` pulls each from its repository. They are changed there, never here.

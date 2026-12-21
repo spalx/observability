@@ -35,6 +35,14 @@ receivers:
           relabel_configs:
             - target_label: instance
               replacement: ${env:HOST_NAME}
+        # Falco publishes a rule's match counter from its first match on.
+        - job_name: falco
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["falco:8765"]
+          relabel_configs:
+            - target_label: instance
+              replacement: ${env:HOST_NAME}
   # Docker's daemon forwards each container's output here from the host's loopback, tagged with its logging tag.
   fluent_forward:
     endpoint: 0.0.0.0:24224

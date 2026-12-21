@@ -122,6 +122,15 @@ services:
       start_interval: 1s
     restart: unless-stopped
 
+  # Watches what runs inside this host's containers and logs what its rules flag; it never blocks anything. Defined in
+  # falco/compose.yml, which this server's own files use too.
+  falco:
+    extends:
+      file: falco/compose.yml
+      service: falco
+    networks:
+      - host-agent-network
+
 volumes:
   agent-queue:
 

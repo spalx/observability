@@ -1,0 +1,46 @@
+# Falco as the agent runs it, and as this server runs it through its own Prometheus files: each adds its network.
+services:
+  # Watches what runs inside this host's containers and logs what its rules flag; it never blocks anything. The modern
+  # eBPF driver needs no kernel module, only BTF. Each match goes to the agent as a log line, its rule counters to the
+  # agent as metrics.
+  falco:
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:24224
+        fluentd-async: "true"
+        tag: falco
+    mem_limit: 256m
+    image: falcosecurity/falco:0.45.2
+    privileged: true
+    # Without the host's PID namespace it can't read the processes already running when it starts.
+    pid: host
+    command:
+      - falco
+      - -o
+      - json_output=true
+      - -o
+      - webserver.enabled=true
+      - -o
+      - webserver.prometheus_metrics_enabled=true
+      - -o
+      - metrics.enabled=true
+      - -o
+      - metrics.interval=15s
+      - -o
+      - metrics.output_rule=false
+      - -o
+      - metrics.rules_counters_enabled=true
+    volumes:
+      - /var/run/docker.sock:/host/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /etc:/host/etc:ro
+      - ./rules.yaml:/etc/falco/rules.d/rules.yaml:ro
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "-o", "/dev/null", "http://127.0.0.1:8765/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    restart: unless-stopped

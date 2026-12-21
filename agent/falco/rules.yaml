@@ -1,0 +1,25 @@
+# Rules of ours, loaded after Falco's stock ones: a shell or download tool started by a container's own program. The
+# stock "Drop and execute new binary in container" covers a program that wasn't in the image.
+- list: shell_and_download_binaries
+  items: [sh, bash, dash, ash, zsh, curl, wget, nc, ncat, socat]
+
+# A shell running a script, or a container's init. What Docker starts from outside the container, docker exec and
+# health checks, has a parent outside it (Falco's container_entrypoint: runc, containerd-shim or, once re-parented,
+# systemd). Anything else is the container's own program.
+- list: container_exec_parents
+  items: [sh, bash, dash, ash, zsh, docker-init, tini, dumb-init]
+
+- rule: Shell or download tool started by a container's program
+  desc: >
+    A shell or a download tool started in a container by its own program, such as a web server or Node, rather than by
+    docker exec or a health check. A web container never needs to.
+  condition: >
+    spawned_process and container and proc.name in (shell_and_download_binaries)
+    and not proc.pname in (container_exec_parents) and not container_entrypoint
+    and not proc.is_container_healthcheck=true
+  output: >
+    Shell or download tool started in a container by its program (container=%container.name
+    image=%container.image.repository cmdline=%proc.cmdline parent=%proc.pname parent_cmdline=%proc.pcmdline
+    user=%user.name)
+  priority: CRITICAL
+  tags: [container, shell]
