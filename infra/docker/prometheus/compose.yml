@@ -31,6 +31,14 @@ services:
       - --collector.netclass.ignored-devices=^veth
       - --collector.textfile.directory=/host/var/lib/node_exporter/textfile
 
+  # The agents' Falco, on this server's own network: what runs in this server's containers.
+  falco:
+    extends:
+      file: ../../../agent/falco/compose.yml
+      service: falco
+    networks:
+      - prometheus-network
+
 networks:
   observability-network:
     external: true

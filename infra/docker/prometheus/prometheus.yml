@@ -42,6 +42,14 @@ scrape_configs:
     relabel_configs:
       - target_label: instance
         replacement: observability
+  # Falco's rule match counters, from its first match on.
+  - job_name: falco
+    static_configs:
+      - targets: ["falco:8765"]
+        labels: {product: observability}
+    relabel_configs:
+      - target_label: instance
+        replacement: observability
   # The telemetry pipeline's own health: what the Collector dropped or refused.
   - job_name: otel-collector
     static_configs:
