@@ -51,6 +51,11 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9090"]
         labels: {product: observability}
+  # Its own sends: whether alert emails, chat messages and the heartbeat actually go out.
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+        labels: {product: observability}
   # Every backup in the buckets the backup monitor lists. Its own labels win, so each backup keeps the product its
   # folder names; its scan metrics, which carry none, are this server's.
   - job_name: backup-monitor
