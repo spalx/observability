@@ -13,5 +13,5 @@
 
 ## 3. Deploy
 
-- [ ] 3.1 On the server: set the cap, recreate OpenSearch and housekeeping, and check the heap, the retention groups
+- [x] 3.1 On the server: set the cap, recreate OpenSearch and housekeeping, and check the heap, the retention groups
       and that every product's writes continue
