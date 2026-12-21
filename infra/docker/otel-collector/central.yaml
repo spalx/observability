@@ -12,7 +12,15 @@
 # The masking is the shared one plus this server's own: transform/mask-stack and redaction/stack, filled from
 # env/otel-collector/masking.yaml, and OTEL_MASK_EXTRA_KEYS from env/.env (see README.md).
 
+# Where this server's SSH login receiver keeps its place in auth.log; in memory, so it starts at the file's end again
+# after a restart.
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol/ssh-logins
+
 receivers:
+  # This server's own SSH login results, as each host's agent reads its own (agent/ssh-logins.yaml).
+  file_log/ssh: ${file:/etc/otelcol-contrib/ssh-logins.yaml}
   otlp/forwarded:
     protocols:
       http:
@@ -69,6 +77,7 @@ exporters:
       queue_size: 33554432
 
 service:
+  extensions: [health_check, file_storage]
   pipelines:
     # The products' spans, masked, then routed to their product's Jaeger.
     traces:
@@ -99,9 +108,9 @@ service:
       receivers: [otlp/forwarded]
       processors: [memory_limiter, resource/product, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, transform/mask-stack, redaction, redaction/stack, batch]
       exporters: [routing/logs, signal_to_metrics]
-    # This server's own containers' Docker logs.
+    # This server's own containers' Docker logs and its SSH login results.
     logs/local:
-      receivers: [fluent_forward]
+      receivers: [fluent_forward, file_log/ssh]
       processors: [memory_limiter, resource/observability, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, transform/mask-stack, redaction, redaction/stack, batch]
       exporters: [routing/logs]
     logs/observability:

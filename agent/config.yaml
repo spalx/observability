@@ -1,5 +1,6 @@
 # Runs on a product's host. Scrapes the host's node-exporter and cAdvisor, receives its containers' logs from Docker's
-# fluentd driver and its services' own OTLP traces, metrics and logs, and pushes everything to the central server.
+# fluentd driver and its services' own OTLP traces, metrics and logs, reads its SSH login results from auth.log, and
+# pushes everything to the central server.
 # The server masks the logs and spans, and names the product from the token; nothing is masked or labelled here.
 extensions:
   health_check:
@@ -51,6 +52,8 @@ receivers:
     protocols:
       http:
         endpoint: 0.0.0.0:4318
+  # The host's SSH login results, from its auth.log (see ssh-logins.yaml).
+  file_log/ssh: ${file:/etc/otelcol-contrib/ssh-logins.yaml}
 
 processors:
   # Refuses data before the container reaches its mem_limit; the services and Docker then drop it.
@@ -95,6 +98,6 @@ service:
       processors: [memory_limiter, batch]
       exporters: [otlphttp]
     logs:
-      receivers: [fluent_forward, otlp]
+      receivers: [fluent_forward, otlp, file_log/ssh]
       processors: [memory_limiter, resource, batch]
       exporters: [otlphttp]

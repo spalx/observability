@@ -1,0 +1,21 @@
+# The receiver in ssh-logins.yaml, included as the agent includes it, writing what it sends to a file.
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol/queue
+
+receivers:
+  file_log/ssh: ${file:/etc/otelcol-contrib/ssh-logins.yaml}
+
+exporters:
+  file:
+    path: /out/records.json
+    flush_interval: 100ms
+    # The test restarts the Collector; the first run's records stay.
+    append: true
+
+service:
+  extensions: [file_storage]
+  pipelines:
+    logs:
+      receivers: [file_log/ssh]
+      exporters: [file]

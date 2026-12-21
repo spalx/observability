@@ -22,6 +22,11 @@ services:
     volumes:
       # The disk queue that holds data while the server is unreachable.
       - agent-queue:/var/lib/otelcol/queue
+      # auth.log, for the SSH login results; the directory, so the file that rotation creates is seen too.
+      - /var/log:/host/var/log:ro
+    # auth.log belongs to the group adm, 4 on Ubuntu; the Collector reads it as that group, not as root.
+    group_add:
+      - "4"
     # Docker's daemon forwards the containers' logs here from the host; the host's loopback only.
     ports:
       - 127.0.0.1:24224:24224
