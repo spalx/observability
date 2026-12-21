@@ -33,7 +33,8 @@ done
 rm -rf generated
 mkdir -p generated/otel-collector generated/jaeger generated/opensearch generated/prometheus/scrape.d
 
-# The Collector: a route per product in each routing connector, and each product's exporters and pipelines.
+# The Collector: a route per product in each routing connector, and each product's exporters and pipelines. Each
+# exporter queues at most 32 MiB while its store is slow, so a backed-up store refuses only its own product's data.
 {
   echo "# Written by scripts/generate.sh from PRODUCTS in env/.env; merged over the shared config and central.yaml."
   echo "connectors:"
@@ -67,7 +68,8 @@ mkdir -p generated/otel-collector generated/jaeger generated/opensearch generate
       max_elapsed_time: 60s
     sending_queue:
       enabled: true
-      queue_size: 100
+      sizer: bytes
+      queue_size: 33554432
   otlphttp/jaeger-$p:
     endpoint: http://jaeger-$p:4318
     tls:
@@ -77,7 +79,8 @@ mkdir -p generated/otel-collector generated/jaeger generated/opensearch generate
       max_elapsed_time: 60s
     sending_queue:
       enabled: true
-      queue_size: 100
+      sizer: bytes
+      queue_size: 33554432
 YAML
   done
   echo "service:"
