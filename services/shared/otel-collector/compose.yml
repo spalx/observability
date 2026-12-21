@@ -9,6 +9,9 @@ services:
   otel-collector:
     logging: *logging
     mem_limit: 1g
+    environment:
+      # 80% of mem_limit, so the Go runtime frees memory before the kernel's limit; change both together.
+      GOMEMLIMIT: 819MiB
     build:
       context: .
     networks:

@@ -22,12 +22,16 @@ receivers:
         endpoint: 0.0.0.0:4319
 
 processors:
-  # Refuses data before the container reaches its mem_limit; the services then drop it.
+  # Refuses data before the container reaches its mem_limit; the services then drop it. The limits follow mem_limit:
+  # refusing starts at 60% of it and garbage collection is forced at 80%.
   memory_limiter:
     check_interval: 1s
-    limit_mib: 800
-    spike_limit_mib: 200
-  batch: {}
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  # A batch never grows past 8,192 items, however large the requests that fill it.
+  batch:
+    send_batch_size: 8192
+    send_batch_max_size: 8192
 
   # The connectors below count in deltas; Prometheus accepts only cumulative sums and histograms.
   delta_to_cumulative: {}
@@ -230,6 +234,8 @@ connectors:
           value: "1"
           monotonic: true
 
+# Each exporter queues at most 32 MiB while its store is slow or down. A full queue refuses only the data bound for that
+# store, so one backed-up store can't use up the memory every other store's data needs.
 exporters:
   otlphttp/prometheus:
     metrics_endpoint: http://prometheus:9090/api/v1/otlp/v1/metrics
@@ -241,7 +247,8 @@ exporters:
       max_elapsed_time: 60s
     sending_queue:
       enabled: true
-      queue_size: 100
+      sizer: bytes
+      queue_size: 33554432
   otlphttp/jaeger:
     endpoint: http://jaeger:4318
     tls:
@@ -252,7 +259,8 @@ exporters:
       max_elapsed_time: 60s
     sending_queue:
       enabled: true
-      queue_size: 100
+      sizer: bytes
+      queue_size: 33554432
   opensearch:
     http:
       endpoint: http://opensearch:9200
@@ -264,7 +272,8 @@ exporters:
       max_elapsed_time: 60s
     sending_queue:
       enabled: true
-      queue_size: 100
+      sizer: bytes
+      queue_size: 33554432
 
 service:
   # Its own metrics, for Prometheus to scrape: received, refused, sent, failed and queued, per signal and exporter.
