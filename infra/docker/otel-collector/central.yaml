@@ -65,7 +65,8 @@ exporters:
       max_elapsed_time: 60s
     sending_queue:
       enabled: true
-      queue_size: 100
+      sizer: bytes
+      queue_size: 33554432
 
 service:
   pipelines:
