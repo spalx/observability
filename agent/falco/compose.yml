@@ -10,7 +10,8 @@ services:
         fluentd-address: 127.0.0.1:24224
         fluentd-async: "true"
         tag: falco
-    mem_limit: 256m
+    # Loading the eBPF probe peaks near 400 MB, as the kernel counts it, then settles near 50 MB.
+    mem_limit: 512m
     image: falcosecurity/falco:0.45.2
     privileged: true
     # Without the host's PID namespace it can't read the processes already running when it starts.
