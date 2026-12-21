@@ -19,5 +19,6 @@ container: Falco's `container_entrypoint` macro (`runc`, `containerd-shim`, or `
 
 ## Risks / Trade-offs
 
-- [Falco's load] → 2 to 6% of one CPU and under 60 MB on a 2 vCPU trial host; limited to 256 MB.
+- [Falco's load] → 2 to 6% of one CPU and about 50 MB on a 2 vCPU trial host, after a load peak near 400 MB as the
+  kernel counts it; limited to 512 MB.
 - [A match a host's normal work makes] → Excluded in `agent/falco/rules.yaml` by container and command.
