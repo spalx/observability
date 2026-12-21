@@ -6,5 +6,5 @@
 
 ## 2. Deploy
 
-- [ ] 2.1 On the server: pull, recreate the proxy (its config is a single-file mount), and check every product's
+- [x] 2.1 On the server: pull, recreate the proxy (its config is a single-file mount), and check every product's
       pushes still answer `200` and none `429`
