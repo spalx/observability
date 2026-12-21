@@ -13,7 +13,7 @@ as git subtrees, with what a server for several products needs on top.
 |---|---|---|
 | reverse-proxy | `services/core/reverse-proxy/` | nginx on 443, with a Let's Encrypt certificate that a certbot service beside it renews; port 80 answers only Let's Encrypt's challenge. It accepts `POST /v1/{traces,metrics,logs}` only with a product's token, and passes the push on with the product's name. `/healthz` is for an uptime check |
 | otel-collector | `services/shared/`, plus `infra/docker/otel-collector/` | Labels each push with its product, masks personal data in logs and spans, routes each product's logs to its own indices and its traces to its own Jaeger, and sends all metrics to Prometheus |
-| opensearch | `services/shared/`, plus `infra/docker/opensearch/` | Logs in `otel-logs-<product>-*` and traces in `<product>-jaeger-*`, with retention groups per product. A log's attributes are one `flat_object` field, so no line is refused for giving an attribute another type |
+| opensearch | `services/shared/`, plus `infra/docker/opensearch/` | Logs in `otel-logs-<product>-*` and traces in `<product>-jaeger-*`, with retention groups per product. A log's attributes are one `flat_object` field, so no line is refused for giving an attribute another type. Here OpenSearch has a 2 GB heap in 4 GB, twice the shared service's |
 | jaeger-&lt;product&gt; | generated | One Jaeger per product, with its own index prefix and UI port |
 | prometheus | `services/shared/`, plus `infra/docker/prometheus/` | Every product's metrics, labelled `product`, kept 30 days or 30 GB, shared by all products. Alertmanager, node-exporter and cAdvisor for this server too |
 | perses | `services/shared/`, plus `infra/docker/perses/` | Dashboards, with a Product picker |
@@ -28,7 +28,8 @@ The products this server receives are one list, `PRODUCTS` in `env/.env` (see `e
 - the Collector's routes, exporters and pipelines for the product;
 - the product's Jaeger, with its own index prefix and UI port on the host's loopback: 16686 for the first product in
   the list, 16687 for the second, and so on;
-- the product's retention groups: logs 14 days or 15 GiB, traces 7 days or 10 GiB;
+- the product's retention groups: logs 14 days or 15 GiB, traces 7 days or 10 GiB, or the cap `TRACE_CAPS_GIB` gives
+  it;
 - the Jaeger's scrape target.
 
 The run scripts generate it first; `generated/` is never edited by hand.
