@@ -1,5 +1,10 @@
 services:
+  # Every product's logs and traces share it: twice the shared service's heap, so a large read doesn't trip its memory
+  # limit, which refuses every product's writes while it lasts. The heap stays half the container's memory.
   opensearch:
+    mem_limit: 4g
+    environment:
+      - OPENSEARCH_JAVA_OPTS=-Xms2g -Xmx2g
     networks:
       - observability-network
 
