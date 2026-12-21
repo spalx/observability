@@ -231,7 +231,7 @@ which every Ubuntu kernel since 20.10 has, and no kernel module.
 
 - **Rules:** Falco's stock rules, and ours in `agent/falco/rules.yaml`: a shell or a download tool (`sh`, `curl`, `wget`,
   `nc`...) started by a container's own program, such as a web server. What Docker starts from outside, `docker exec`
-  and health checks, doesn't count. The stock "Drop and execute new binary in container" covers a program run that
+  and health checks, doesn't count, nor what a scheduler (`crond`, `supercronic`) starts. Only critical rules are loaded. The stock "Drop and execute new binary in container" covers a program run that
   wasn't in the image.
 - **Each match** is a log line (JSON) sent to the agent like any container's output, with the container, command line
   and parent. **Its counter** is `falcosecurity_falco_rules_matches_total{rule_name}`, scraped as job `falco`; a rule's
