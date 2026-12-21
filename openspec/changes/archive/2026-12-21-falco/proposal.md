@@ -25,4 +25,4 @@ None.
 
 - `agent/falco/` (the service and the rules), `agent/compose.yml`, `agent/config.yaml`,
   `infra/docker/prometheus/compose.yml` and `prometheus.yml`, README. No shared service changes.
-- Each host: one more container, limited to 512 MB.
+- Each host: one more container, limited to 1 GB.
