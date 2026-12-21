@@ -75,6 +75,8 @@ services:
       # Each container start makes a new veth interface; cAdvisor reports the containers' traffic.
       - --collector.netdev.device-exclude=^veth
       - --collector.netclass.ignored-devices=^veth
+      # Metrics files the host's own scripts write, read through the host's root.
+      - --collector.textfile.directory=/host/var/lib/node_exporter/textfile
     tmpfs:
       # Without a mode, a restarted container gets it writable by root only, and the exporter runs as nobody.
       - /procfs:mode=1777
