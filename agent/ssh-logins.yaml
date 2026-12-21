@@ -1,0 +1,83 @@
+# The host's SSH login results from its auth.log, as a file_log receiver: a login, a failed attempt and an attempt for
+# a user that doesn't exist. Every other line stays on the host. Included under receivers by the agent's config.yaml
+# and this server's central.yaml; both have a file_storage extension, where the receiver remembers how far it read.
+include: [/host/var/log/auth.log]
+start_at: end
+include_file_name: false
+storage: file_storage
+resource:
+  service.name: sshd
+operators:
+  - type: filter
+    expr: 'not (body matches " sshd(-session)?\\[[0-9]+\\]: (Accepted|Failed|Invalid user) ")'
+  # Ubuntu 24.04 and later write RFC 3339 times; 22.04 the classic syslog form, without a year, in the host's UTC.
+  - type: router
+    routes:
+      - expr: 'body matches "^[0-9]{4}-"'
+        output: rfc3339
+    default: classic
+  - id: rfc3339
+    type: regex_parser
+    regex: '^(?P<time>\S+) \S+ sshd(?:-session)?\[\d+\]: (?P<message>.*)$'
+    timestamp:
+      parse_from: attributes.time
+      layout_type: gotime
+      layout: '2006-01-02T15:04:05.999999999Z07:00'
+    output: results
+  - id: classic
+    type: regex_parser
+    regex: '^(?P<time>\w{3} +\d{1,2} \d{2}:\d{2}:\d{2}) \S+ sshd(?:-session)?\[\d+\]: (?P<message>.*)$'
+    timestamp:
+      parse_from: attributes.time
+      layout_type: gotime
+      layout: 'Jan _2 15:04:05'
+      location: UTC
+    output: results
+  - id: results
+    type: router
+    routes:
+      - expr: 'attributes.message matches "^Invalid user "'
+        output: invalid-user
+    default: accepted-or-failed
+  - id: accepted-or-failed
+    type: regex_parser
+    parse_from: attributes.message
+    regex: '^(?P<result>Accepted|Failed) (?P<method>\S+) for (?:invalid user )?(?P<user>.*) from (?P<address>\S+) port (?P<port>\d+)'
+    output: result-name
+  - id: result-name
+    type: add
+    field: attributes["ssh.result"]
+    value: EXPR(lower(attributes.result))
+    output: method
+  - id: method
+    type: move
+    from: attributes.method
+    to: attributes["ssh.method"]
+    output: names
+  - id: invalid-user
+    type: regex_parser
+    parse_from: attributes.message
+    regex: '^Invalid user (?P<user>.*) from (?P<address>\S+) port (?P<port>\d+)'
+    output: invalid-user-result
+  - id: invalid-user-result
+    type: add
+    field: attributes["ssh.result"]
+    value: invalid_user
+    output: names
+  - id: names
+    type: move
+    from: attributes.user
+    to: attributes["user.name"]
+  - type: move
+    from: attributes.address
+    to: attributes["source.address"]
+  - type: move
+    from: attributes.port
+    to: attributes["source.port"]
+  - type: remove
+    field: attributes.time
+  - type: remove
+    field: attributes.message
+  - type: remove
+    field: attributes.result
+    if: 'attributes.result != nil'

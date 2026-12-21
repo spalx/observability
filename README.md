@@ -239,6 +239,31 @@ which every Ubuntu kernel since 20.10 has, and no kernel module.
 - **Normal work that matches** is excluded in `agent/falco/rules.yaml`, by container and command, never by turning the
   rule off.
 
+## SSH logins
+
+Each host's agent, and this server's own Collector, read the host's `/var/log/auth.log` (`agent/ssh-logins.yaml`) and
+send every SSH login result: a login, a failed attempt, and an attempt for a user that doesn't exist. Every other line
+stays on the host. A copy here survives a host whose own file is deleted.
+
+- **Each record** has `service.name` `sshd`, the host's name, the line's own time, and the attributes `ssh.result`
+  (`accepted`, `failed` or `invalid_user`), `user.name`, `source.address`, `source.port` and, where the line names one,
+  `ssh.method`. The line itself is the body. Addresses are kept as written: logins over SSH come from staff and from
+  attackers, and the copy is for tracing an attacker.
+- **Reading the file:** `/var/log` is mounted read-only, and the Collector reads `auth.log` as group 4, `adm` on Ubuntu,
+  never as root. It starts at the file's end, so history isn't sent. The agent remembers its place across restarts;
+  this server's Collector starts at the end again after a restart, while its own file keeps those lines.
+- **A host's `extra.yaml`** that replaces the agent's `logs` pipeline must keep `file_log/ssh` among its receivers.
+
+To find one address's logins on every host, open OpenSearch Dashboards (see Opening the UIs), choose the `otel-logs-*`
+index pattern in Discover, set the time range, and search:
+
+```
+resource.service.name:sshd and attributes.source.address:"203.0.113.9"
+```
+
+Add `and attributes.ssh.result:accepted` for its successful logins only; `resource.host.name` and `resource.product`
+show where each one was.
+
 ## Updating the shared services
 
 `scripts/update-subtrees.sh` pulls each from its repository. They are changed there, never here.
