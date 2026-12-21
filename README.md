@@ -200,7 +200,10 @@ aggregated or compared as numbers; metrics belong in Prometheus.
 1. Clone this repository on the host.
 2. Copy `agent/.env.example` to `agent/.env` and set the endpoint, the product's token, `HOST_NAME` (how the host is
    named in alerts and dashboards) and `AGENT_NETWORK` (the product's Docker network).
-3. Run `docker compose up -d --build --wait` in `agent/`.
+3. Create `/var/lib/node_exporter/textfile` on the host, empty is fine: node-exporter reads the `*.prom` files the
+   host's own scripts write there, and logs an error on every scrape while the folder is missing. This server's own
+   node-exporter reads the same folder on this server.
+4. Run `docker compose up -d --build --wait` in `agent/`.
 
 A host can add to the agent without changing this repository, in two untracked files beside `.env` (examples are
 tracked):

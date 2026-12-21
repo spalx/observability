@@ -18,6 +18,19 @@ services:
       # This server's products' own rules: untracked, per machine.
       - ../../../env/prometheus/rules.d:/etc/prometheus/rules.d:ro
 
+  # The shared command, with the host's own metrics files, as the agents read them.
+  node-exporter:
+    command:
+      - --path.rootfs=/host
+      - --path.procfs=/procfs
+      - --path.sysfs=/host/sys
+      - --no-collector.netdev.netlink
+      - --no-collector.arp.netlink
+      - --no-collector.conntrack
+      - --collector.netdev.device-exclude=^veth
+      - --collector.netclass.ignored-devices=^veth
+      - --collector.textfile.directory=/host/var/lib/node_exporter/textfile
+
 networks:
   observability-network:
     external: true
