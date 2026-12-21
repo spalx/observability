@@ -21,6 +21,9 @@ services:
       - falco
       - -o
       - json_output=true
+      # Only critical rules: the lower ones match routine work, such as a health check reading a password file.
+      - -o
+      - priority=critical
       - -o
       - webserver.enabled=true
       - -o

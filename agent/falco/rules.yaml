@@ -9,13 +9,17 @@
 - list: container_exec_parents
   items: [sh, bash, dash, ash, zsh, docker-init, tini, dumb-init]
 
+# Schedulers whose job is to start commands: a cron container's or a backup sidecar's.
+- list: scheduler_parents
+  items: [crond, cron, supercronic]
+
 - rule: Shell or download tool started by a container's program
   desc: >
     A shell or a download tool started in a container by its own program, such as a web server or Node, rather than by
     docker exec or a health check. A web container never needs to.
   condition: >
     spawned_process and container and proc.name in (shell_and_download_binaries)
-    and not proc.pname in (container_exec_parents) and not container_entrypoint
+    and not proc.pname in (container_exec_parents) and not proc.pname in (scheduler_parents) and not container_entrypoint
     and not proc.is_container_healthcheck=true
   output: >
     Shell or download tool started in a container by its program (container=%container.name
