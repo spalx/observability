@@ -9,7 +9,7 @@ An OpenTelemetry Collector (contrib distribution, pinned) that receives traces a
 - **Traces** are only counted in the log, at `basic` verbosity, so no span attribute is written there.
 - **Health:** the `health_check` extension answers on `127.0.0.1:13133`, inside the container only.
   The image is distroless, so the `Dockerfile` copies a static busybox in for the healthcheck.
-- **Memory:** limited to 256 MB, and `memory_limiter` refuses data above 200 MiB.
+- **Memory:** limited to 1 GB, and `memory_limiter` refuses data above 600 MiB.
 - **Forwarded logs:** a `fluent_forward` receiver on port `24224` takes logs that a container's Docker `fluentd`
   logging driver sends, named after the driver's tag. Their pipeline drops stdout lines that aren't JSON from a
   container labelled `logs.access-log=true` (passed with the driver's `labels` option), makes a JSON line's fields
