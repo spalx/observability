@@ -101,8 +101,16 @@ and each rule's match count as `falcosecurity_falco_rules_matches_total` with th
 - **THEN** nothing matches
 
 #### Scenario: An image is built on the host
-- **WHEN** a build step installs pnpm and runs `pnpm run build`
+- **WHEN** a build step installs pnpm and runs `pnpm run build`, or installs packages and compiles a PHP extension
 - **THEN** nothing matches
+
+#### Scenario: A build step runs an unknown program
+- **WHEN** a build step runs a new program from `/tmp`
+- **THEN** the stock rule matches
+
+#### Scenario: A build tool in a running container
+- **WHEN** `make` or `php` starts a shell in a running container
+- **THEN** the rule matches
 
 #### Scenario: A one-off container
 - **WHEN** a Node process in a `docker compose run` container starts `sh -c id`

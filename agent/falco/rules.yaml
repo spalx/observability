@@ -17,9 +17,18 @@
 - macro: image_build_step
   condition: (container.id = "system.slice")
 
-# A build step's package manager and bundler start shells for their scripts.
+# What starts shells while an image is built: a Node build's package manager and bundler, and what installs packages,
+# compiles PHP's extensions and enables Apache's modules. Falco cuts a process name at 15 characters.
+- list: image_build_parents
+  items: [
+    pnpm, node,
+    apt-get, dpkg-preconfigu,
+    docker-php-ext-, install-php-ext, php, autoheader, autom4te, configure, make, awk, find,
+    a2enmod
+  ]
+
 - macro: image_build_shell
-  condition: (image_build_step and proc.pname in (pnpm, node))
+  condition: (image_build_step and proc.pname in (image_build_parents))
 
 # pnpm starts this shell beside every command it runs, to stop what the command leaves behind. Only in a one-off
 # container (docker compose run), where a script is run by hand.
@@ -32,9 +41,12 @@
 - macro: tar_compressor_shell
   condition: (proc.pname = tar and proc.cmdline = "sh -c gzip")
 
-# A build step that installs pnpm and then runs it: the stock rule sees a program that wasn't in the base image.
+# A build step runs what it has just installed or compiled, which the stock rule sees as a program that wasn't in the base
+# image: anything under /usr, and the test program of a PECL extension's configure script.
 - macro: known_drop_and_execute_activities
-  condition: (image_build_step and proc.exepath = /usr/local/lib/node_modules/pnpm/pnpm)
+  condition: >
+    (image_build_step and (proc.exepath startswith /usr/
+    or (proc.exepath startswith /tmp/pear/temp/ and proc.name = conftest)))
   override:
     condition: replace
 
