@@ -237,7 +237,10 @@ which every Ubuntu kernel since 20.10 has, and no kernel module.
   and parent. **Its counter** is `falcosecurity_falco_rules_matches_total{rule_name}`, scraped as job `falco`; a rule's
   counter appears at its first match.
 - **Normal work that matches** is excluded in `agent/falco/rules.yaml`, by container and command, never by turning the
-  rule off.
+  rule off: shells that `pnpm` and `node` start while an image is built, a pnpm installed by that build, pnpm's cleanup
+  shell in a one-off container (`docker compose run`), and `tar` starting `gzip`. Any other shell a web container's
+  program starts still matches. A build step is told by its container ID, `system.slice`, which is how Falco reports it on a
+  host whose Docker uses systemd cgroups.
 
 ## SSH logins
 

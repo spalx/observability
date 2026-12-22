@@ -88,7 +88,8 @@ The agent's node-exporter, and this server's own, SHALL read every `*.prom` file
 ### Requirement: What runs in a host's containers reaches this server
 The agent, and this server, SHALL run Falco with its stock rules and `agent/falco/rules.yaml`. A rule SHALL match a
 shell or download tool started by a container's own program; one started from outside the container (`docker exec`, a
-health check) SHALL NOT. Each match SHALL reach this server as a log line with the container, command line and parent,
+health check) SHALL NOT, nor SHALL routine work excluded in `agent/falco/rules.yaml` by where it runs, its parent or
+its command. Each match SHALL reach this server as a log line with the container, command line and parent,
 and each rule's match count as `falcosecurity_falco_rules_matches_total` with the host's `product` and `instance`.
 
 #### Scenario: A web server starts a shell
@@ -98,6 +99,14 @@ and each rule's match count as `falcosecurity_falco_rules_matches_total` with th
 #### Scenario: A health check
 - **WHEN** a container's health check runs `sh -c pg_isready`
 - **THEN** nothing matches
+
+#### Scenario: An image is built on the host
+- **WHEN** a build step installs pnpm and runs `pnpm run build`
+- **THEN** nothing matches
+
+#### Scenario: A one-off container
+- **WHEN** a Node process in a `docker compose run` container starts `sh -c id`
+- **THEN** the rule matches
 
 ### Requirement: Every host's SSH login results reach this server
 The agent SHALL read the host's `/var/log/auth.log` and send each SSH login result to this server within a minute: a

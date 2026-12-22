@@ -13,6 +13,31 @@
 - list: scheduler_parents
   items: [crond, cron, supercronic]
 
+# An image being built: Falco can't name the container of a build step, and gives the cgroup it runs under instead.
+- macro: image_build_step
+  condition: (container.id = "system.slice")
+
+# A build step's package manager and bundler start shells for their scripts.
+- macro: image_build_shell
+  condition: (image_build_step and proc.pname in (pnpm, node))
+
+# pnpm starts this shell beside every command it runs, to stop what the command leaves behind. Only in a one-off
+# container (docker compose run), where a script is run by hand.
+- macro: one_off_pnpm_cleanup_shell
+  condition: >
+    (container.name contains "-run-" and proc.pname = pnpm
+    and proc.cmdline startswith "sh -c trap '' INT TERM HUP")
+
+# tar starts its compressor through a shell, as a files backup does.
+- macro: tar_compressor_shell
+  condition: (proc.pname = tar and proc.cmdline = "sh -c gzip")
+
+# A build step that installs pnpm and then runs it: the stock rule sees a program that wasn't in the base image.
+- macro: known_drop_and_execute_activities
+  condition: (image_build_step and proc.exepath = /usr/local/lib/node_modules/pnpm/pnpm)
+  override:
+    condition: replace
+
 - rule: Shell or download tool started by a container's program
   desc: >
     A shell or a download tool started in a container by its own program, such as a web server or Node, rather than by
@@ -21,6 +46,7 @@
     spawned_process and container and proc.name in (shell_and_download_binaries)
     and not proc.pname in (container_exec_parents) and not proc.pname in (scheduler_parents) and not container_entrypoint
     and not proc.is_container_healthcheck=true
+    and not image_build_shell and not one_off_pnpm_cleanup_shell and not tar_compressor_shell
   output: >
     Shell or download tool started in a container by its program (container=%container.name
     image=%container.image.repository cmdline=%proc.cmdline parent=%proc.pname parent_cmdline=%proc.pcmdline
