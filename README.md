@@ -28,8 +28,9 @@ The products this server receives are one list, `PRODUCTS` in `env/.env` (see `e
 - the Collector's routes, exporters and pipelines for the product;
 - the product's Jaeger, with its own index prefix and UI port on the host's loopback: 16686 for the first product in
   the list, 16687 for the second, and so on;
-- the product's retention groups: logs 14 days or 15 GiB, traces 7 days or 10 GiB, or the cap `TRACE_CAPS_GIB` gives
-  it;
+- the product's retention groups: logs 30 days or 10 GiB and traces 7 days or 10 GiB, or the caps `LOG_CAPS_GIB` and
+  `TRACE_CAPS_GIB` give it. Whichever comes first deletes the product's oldest day. A changed age or cap takes effect
+  when `scripts/run-service.sh opensearch prod` runs, for what is already stored too;
 - the Jaeger's scrape target.
 
 The run scripts generate it first; `generated/` is never edited by hand.
