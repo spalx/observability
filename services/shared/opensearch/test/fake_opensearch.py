@@ -2,7 +2,7 @@
 
 It keeps ISM policies with a sequence number, refuses an update whose sequence number is stale, and writes every
 request it gets to the file named by its second argument, one line each: METHOD PATH BODY. Explain answers one index,
-on the policy version INDEX_SEQ_NO (7 unless set).
+on the policy version INDEX_SEQ_NO (7 unless set). With NO_INDICES set there is none, and explain refuses with 400.
 Usage: python3 fake_opensearch.py <port> <request log> [<policy id>=<min_index_age> ...]
 """
 import json
@@ -28,8 +28,8 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def answer(self, status, body=None):
-        data = json.dumps(body or {}, separators=(",", ":")).encode()
+    def answer(self, status, body=None, empty=False):
+        data = b"" if empty else json.dumps(body or {}, separators=(",", ":")).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -59,7 +59,11 @@ class Handler(BaseHTTPRequestHandler):
                 seq_no = policies[policy_id]["seq_no"] + 1 if policy_id in policies else 0
                 policies[policy_id] = {"seq_no": seq_no, "policy": json.loads(body)["policy"]}
                 return self.answer(200, {"_id": policy_id, "_seq_no": seq_no, "_primary_term": 1})
+        if url.path.startswith("/_cat/indices/") and os.environ.get("NO_INDICES"):
+            return self.answer(200, None, empty=True)
         if url.path.startswith("/_plugins/_ism/explain/"):
+            if os.environ.get("NO_INDICES"):
+                return self.answer(400, {"error": "Validation Failed: 1: no documents to get;"})
             return self.answer(200, {"some-index": {"policy_seq_no": int(os.environ.get("INDEX_SEQ_NO", "7")),
                                                     "policy_primary_term": 1}, "total_managed_indices": 1})
         if url.path.startswith("/_plugins/_ism/change_policy/"):
