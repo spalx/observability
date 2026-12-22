@@ -1,0 +1,63 @@
+# Counts what the reverse proxies answer to paths that scanners probe for a leaked secrets file, a repository or a
+# development server, so a rule can tell a real answer from the site's fallback page: a page the site gives for any
+# path it doesn't know, known by its size from the answers to /@vite/client, which an uptime check asks for regularly.
+#
+# Merged after central.yaml, whose log pipelines copy their masked records to forward/probe-answers. Only answers with
+# content count: a 2xx status, not to a HEAD request, with a size.
+connectors:
+  forward/probe-answers: {}
+  signal_to_metrics/probe-answers:
+    logs:
+      # The kind of path and not the path: whoever scans chooses the path, so it could make series without limit.
+      - name: http.server.edge.probe.answers
+        description: Successful answers to paths that scanners probe, and to the check that shows a site's fallback page
+        include_resource_attributes:
+          - key: product
+        attributes:
+          - key: host
+          - key: path.kind
+          - key: status
+          - key: bytes
+        sum:
+          value: "1"
+          monotonic: true
+
+processors:
+  # First, so the rest looks only at a proxy's successful answers.
+  filter/probe-answers:
+    error_mode: ignore
+    logs:
+      log_record:
+        - attributes["logs.access-log"] != "true" or attributes["host"] == nil or attributes["path"] == nil
+        - attributes["status"] == nil or not IsMatch(attributes["status"], "^2\\d\\d$")
+        - attributes["method"] == "HEAD"
+        - attributes["bytes"] == nil or Int(attributes["bytes"]) == 0
+  transform/probe-answers:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          # The whole path, or anyone could pass another answer's size off as the fallback page's.
+          - set(attributes["path.kind"], "/@vite/client") where attributes["path"] == "/@vite/client"
+          - set(attributes["path.kind"], "/.env") where attributes["path.kind"] == nil and IsMatch(attributes["path"], "/\\.env([^A-Za-z]|$)")
+          - set(attributes["path.kind"], "/.git/") where attributes["path.kind"] == nil and IsMatch(attributes["path"], "/\\.git(/|$)")
+          - set(attributes["path.kind"], "/@fs/") where attributes["path.kind"] == nil and IsMatch(attributes["path"], "/@fs/")
+          - set(attributes["path.kind"], "/@id/") where attributes["path.kind"] == nil and IsMatch(attributes["path"], "/@id/")
+          - set(attributes["path.kind"], "/__vite-browser-external") where attributes["path.kind"] == nil and IsMatch(attributes["path"], "/__vite-browser-external")
+          - set(attributes["bytes"], String(Int(attributes["bytes"])))
+  filter/probe-paths:
+    error_mode: ignore
+    logs:
+      log_record:
+        - attributes["path.kind"] == nil
+
+service:
+  pipelines:
+    logs/probe-answers:
+      receivers: [forward/probe-answers]
+      processors: [filter/probe-answers, transform/probe-answers, filter/probe-paths]
+      exporters: [signal_to_metrics/probe-answers]
+    metrics/probe-answers:
+      receivers: [signal_to_metrics/probe-answers]
+      processors: [delta_to_cumulative, batch]
+      exporters: [otlphttp/prometheus]

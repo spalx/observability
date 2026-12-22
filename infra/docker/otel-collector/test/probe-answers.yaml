@@ -1,0 +1,32 @@
+# Feeds probe-answers.yaml with access records, parsed as the shared config parses them, and writes its counts to a file.
+receivers:
+  file_log:
+    include: [/in/access.log]
+    start_at: beginning
+
+processors:
+  transform/parsed:
+    log_statements:
+      - context: log
+        statements:
+          - merge_maps(attributes, ParseJSON(body), "upsert")
+          - set(resource.attributes["product"], "alpha")
+          - set(attributes["logs.access-log"], "true") where attributes["service"] == nil
+  delta_to_cumulative: {}
+  batch: {}
+
+exporters:
+  otlphttp/prometheus:
+    endpoint: http://localhost:1
+  file:
+    path: /out/metrics.json
+    flush_interval: 100ms
+
+service:
+  pipelines:
+    logs/in:
+      receivers: [file_log]
+      processors: [transform/parsed]
+      exporters: [forward/probe-answers]
+    metrics/probe-answers:
+      exporters: [file]
