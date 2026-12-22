@@ -6,10 +6,12 @@ services:
     command:
       - --config=/etc/otelcol-contrib/config.yaml
       - --config=/etc/otelcol-contrib/central.yaml
+      - --config=/etc/otelcol-contrib/probe-answers.yaml
       - --config=/etc/otelcol-contrib/products.yaml
       - --config=/etc/otelcol-contrib/stack.yaml
     volumes:
       - ../../../infra/docker/otel-collector/central.yaml:/etc/otelcol-contrib/central.yaml:ro
+      - ../../../infra/docker/otel-collector/probe-answers.yaml:/etc/otelcol-contrib/probe-answers.yaml:ro
       - ../../../generated/otel-collector/products.yaml:/etc/otelcol-contrib/products.yaml:ro
       # This server's SSH login results: the agent's receiver, and auth.log's directory, so the rotated-in file is seen.
       - ../../../agent/ssh-logins.yaml:/etc/otelcol-contrib/ssh-logins.yaml:ro

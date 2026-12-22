@@ -11,6 +11,8 @@
 #
 # The masking is the shared one plus this server's own: transform/mask-stack and redaction/stack, filled from
 # env/otel-collector/masking.yaml, and OTEL_MASK_EXTRA_KEYS from env/.env (see README.md).
+#
+# probe-answers.yaml, merged next, counts the proxies' answers to paths that scanners probe.
 
 # Where this server's SSH login receiver keeps its place in auth.log; in memory, so it starts at the file's end again
 # after a restart.
@@ -107,12 +109,12 @@ service:
     logs/forwarded:
       receivers: [otlp/forwarded]
       processors: [memory_limiter, resource/product, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, transform/mask-stack, redaction, redaction/stack, batch]
-      exporters: [routing/logs, signal_to_metrics]
+      exporters: [routing/logs, signal_to_metrics, forward/probe-answers]
     # This server's own containers' Docker logs and its SSH login results.
     logs/local:
       receivers: [fluent_forward, file_log/ssh]
       processors: [memory_limiter, resource/observability, filter/forwarded, groupbyattrs/forwarded, transform/forwarded, transform/mask, transform/mask-stack, redaction, redaction/stack, batch]
-      exporters: [routing/logs]
+      exporters: [routing/logs, forward/probe-answers]
     logs/observability:
       receivers: [routing/logs]
       exporters: [opensearch/observability]

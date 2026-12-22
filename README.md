@@ -267,6 +267,21 @@ resource.service.name:sshd and attributes.source.address:"203.0.113.9"
 Add `and attributes.ssh.result:accepted` for its successful logins only; `resource.host.name` and `resource.product`
 show where each one was.
 
+## Answers to probed paths
+
+Scanners ask every public site for a leaked secrets file, a repository or a development server's files. The Collector
+counts what the reverse proxies answered with success (`infra/docker/otel-collector/probe-answers.yaml`):
+`http_server_edge_probe_answers_total{product, host, path_kind, status, bytes}`.
+
+- **`path_kind`** is `/.env`, `/.git/`, `/@fs/`, `/@id/` or `/__vite-browser-external`, never the path itself: whoever
+  scans chooses the path. The access log has it (`attributes.path` in OpenSearch Dashboards).
+- **Fallback pages:** many sites answer any unknown path with one page and status 200. They answer `/@vite/client` with
+  it too, which is counted as a `path_kind` of its own, so checking that path every few minutes from outside keeps the
+  page's size known. An answer of another size is a real one; a server's own rule can alert on it.
+- **Samples:** the counter has one only when a request arrives. Ask which were seen (`count_over_time`), not how much
+  they grew.
+- **Its test:** `infra/docker/otel-collector/test/probe-answers.test.sh`.
+
 ## Updating the shared services
 
 `scripts/update-subtrees.sh` pulls each from its repository. They are changed there, never here.
