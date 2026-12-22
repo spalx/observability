@@ -8,6 +8,8 @@ OpenTelemetry Collector.
 - **Retention:** the `housekeeping` container applies a lifecycle policy that deletes each index
   14 days after it was created. Every hour, it also deletes the oldest indices while all of them
   together exceed `LOG_INDEX_MAX_BYTES` (15 GiB by default), never the newest.
+  When a group's age changes, its policy is updated at the next start, and the indices that already
+  carry it move to the new age; a restart with the same ages changes nothing.
 - **Dashboards** listens on the host's loopback only, at `127.0.0.1:5601`. Reach it through an SSH
   tunnel. The `otel-logs-*` index pattern is created for you.
 - **Security plugin off.** OpenSearch publishes no port, so only containers on its networks can reach
