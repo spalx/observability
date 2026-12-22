@@ -4,8 +4,8 @@
 # With OTEL_EXPORTER_OTLP_METRICS_ENDPOINT set, each successful pass is reported there as a gauge over OTLP/HTTP.
 set -uo pipefail
 
-OPENSEARCH="http://opensearch:9200"
-DASHBOARDS="http://dashboards:5601"
+OPENSEARCH="${OPENSEARCH:-http://opensearch:9200}"
+DASHBOARDS="${DASHBOARDS:-http://dashboards:5601}"
 OK_FILE=/tmp/housekeeping-ok
 
 mapfile -t GROUPS_LIST < <(grep -v '^[[:space:]]*$' <<<"${RETENTION_GROUPS:?}")
@@ -14,16 +14,41 @@ put() {
   curl -sf -X PUT -H 'Content-Type: application/json' "$1" -d "$2" >/dev/null
 }
 
-# Deletes each matching index once it is older than the group's age; attached to new indices by ism_template.
+# Deletes each matching index once it is older than the group's age; attached to new indices by ism_template. When the
+# policy exists with another age, it is updated, guarded by the sequence number read.
 apply_policy() {
-  local name=$1 patterns=$2 age=$3 policy_id="$1-retention" json_patterns
-  curl -sf "${OPENSEARCH}/_plugins/_ism/policies/${policy_id}" >/dev/null && return 0
+  local name=$1 patterns=$2 age=$3 policy_id="$1-retention" json_patterns body existing current seq_no primary_term
   json_patterns=$(awk -v RS=',' 'NF {printf "%s\"%s\"", sep, $1; sep=","}' <<<"$patterns")
-  put "${OPENSEARCH}/_plugins/_ism/policies/${policy_id}" \
-    "{\"policy\":{\"description\":\"Delete ${name} indices ${age} after creation\",\"default_state\":\"hot\",
+  body="{\"policy\":{\"description\":\"Delete ${name} indices ${age} after creation\",\"default_state\":\"hot\",
       \"states\":[{\"name\":\"hot\",\"actions\":[],\"transitions\":[{\"state_name\":\"delete\",\"conditions\":{\"min_index_age\":\"${age}\"}}]},
         {\"name\":\"delete\",\"actions\":[{\"delete\":{}}],\"transitions\":[]}],
       \"ism_template\":[{\"index_patterns\":[${json_patterns}],\"priority\":100}]}}"
+  if ! existing=$(curl -sf "${OPENSEARCH}/_plugins/_ism/policies/${policy_id}"); then
+    put "${OPENSEARCH}/_plugins/_ism/policies/${policy_id}" "$body"
+    return
+  fi
+  current=$(grep -o '"min_index_age":"[^"]*"' <<<"$existing" | head -1 | cut -d'"' -f4)
+  seq_no=$(grep -o '"_seq_no":[0-9]*' <<<"$existing" | cut -d: -f2)
+  if [[ "$current" != "$age" ]]; then
+    primary_term=$(grep -o '"_primary_term":[0-9]*' <<<"$existing" | cut -d: -f2)
+    existing=$(curl -sf -X PUT -H 'Content-Type: application/json' \
+      "${OPENSEARCH}/_plugins/_ism/policies/${policy_id}?if_seq_no=${seq_no}&if_primary_term=${primary_term}" -d "$body") \
+      || return 1
+    seq_no=$(grep -o '"_seq_no":[0-9]*' <<<"$existing" | cut -d: -f2)
+    echo "The ${name} retention changed from ${current} to ${age}"
+  fi
+  move_to_latest "$policy_id" "$patterns" "$seq_no"
+}
+
+# Indices keep the policy version they were given, so any on an older one than seq_no are moved to the latest. Checked
+# at every setup, a move that failed after the policy changed is retried.
+move_to_latest() {
+  local policy_id=$1 patterns=$2 seq_no=$3 explained older
+  explained=$(curl -sf "${OPENSEARCH}/_plugins/_ism/explain/${patterns}") || return 1
+  older=$(grep -o '"policy_seq_no":[0-9]*' <<<"$explained" | cut -d: -f2 | grep -vx "$seq_no" || true)
+  [[ -z "$older" ]] && return 0
+  curl -sf -X POST -H 'Content-Type: application/json' "${OPENSEARCH}/_plugins/_ism/change_policy/${patterns}" \
+    -d "{\"policy_id\":\"${policy_id}\"}" >/dev/null
 }
 
 # Tries every step, so one refused step doesn't hold up the others. Past the flood stage, the index pattern and any
@@ -84,26 +109,33 @@ report_success() {
 
 # Setup never holds up the size checks, which only delete indices and so still work past the flood stage. Until setup
 # succeeds, it is retried and passes run every minute; after that, hourly. A pass succeeds when its size checks do.
-set_up_done=0
-while :; do
-  if (( ! set_up_done )); then
-    if set_up; then
-      set_up_done=1
-      echo "Retention policies and the Dashboards index pattern are set up"
-    else
-      echo "The retention setup is incomplete; retrying in a minute"
+main() {
+  local set_up_done=0 ok group name patterns max_bytes
+  while :; do
+    if (( ! set_up_done )); then
+      if set_up; then
+        set_up_done=1
+        echo "Retention policies and the Dashboards index pattern are set up"
+      else
+        echo "The retention setup is incomplete; retrying in a minute"
+      fi
     fi
-  fi
-  keep_single_node_green || echo "Couldn't set every index to 0 replicas; retrying at the next pass"
-  ok=1
-  for group in "${GROUPS_LIST[@]}"; do
-    IFS='=' read -r name patterns _ max_bytes <<<"$group"
-    enforce_cap "$name" "$patterns" "$max_bytes" \
-      || { ok=0; echo "The ${name} size check failed; retrying at the next pass"; }
+    keep_single_node_green || echo "Couldn't set every index to 0 replicas; retrying at the next pass"
+    ok=1
+    for group in "${GROUPS_LIST[@]}"; do
+      IFS='=' read -r name patterns _ max_bytes <<<"$group"
+      enforce_cap "$name" "$patterns" "$max_bytes" \
+        || { ok=0; echo "The ${name} size check failed; retrying at the next pass"; }
+    done
+    if (( ok )); then
+      touch "$OK_FILE"
+      report_success
+    fi
+    if (( set_up_done )); then sleep 3600; else sleep 60; fi
   done
-  if (( ok )); then
-    touch "$OK_FILE"
-    report_success
-  fi
-  if (( set_up_done )); then sleep 3600; else sleep 60; fi
-done
+}
+
+# Loaded by a test, only its functions are defined.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main
+fi

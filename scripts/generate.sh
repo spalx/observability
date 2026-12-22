@@ -9,26 +9,32 @@ source scripts/inc/products.sh
 read_products >/dev/null
 mapfile -t PRODUCT_LIST < <(read_products)
 
-# Each product's trace cap in GiB: 10 unless TRACE_CAPS_GIB in env/.env names it, as <product>=<GiB> pairs separated by
-# spaces or commas. Checked before generated/ is replaced, so a bad pair leaves the last good configuration in place.
-declare -A TRACE_CAP_GIB=()
-for p in "${PRODUCT_LIST[@]}"; do
-  TRACE_CAP_GIB[$p]=10
-done
-trace_caps="$(sed -n 's/^TRACE_CAPS_GIB=//p' env/.env | tail -n 1 | tr -d "\"'" | tr ',' ' ')"
-for pair in $trace_caps; do
-  product="${pair%%=*}"
-  gib="${pair#*=}"
-  if [[ "$pair" != *=* || -z "$product" || -z "${TRACE_CAP_GIB[$product]+set}" ]]; then
-    echo "Error: \"$pair\" in TRACE_CAPS_GIB doesn't name a product in PRODUCTS as <product>=<GiB>" >&2
-    exit 1
-  fi
-  if [[ ! "$gib" =~ ^[1-9][0-9]{0,3}$ ]] || ((gib > 1000)); then
-    echo "Error: \"$pair\" in TRACE_CAPS_GIB must give a whole number of GiB from 1 to 1000" >&2
-    exit 1
-  fi
-  TRACE_CAP_GIB[$product]=$gib
-done
+# read_caps <setting> <array>: each product's cap in GiB, 10 unless the setting in env/.env names it, as <product>=<GiB>
+# pairs separated by spaces or commas. Read before generated/ is replaced, so a bad pair leaves the last good
+# configuration in place.
+read_caps() {
+  local setting="$1" pair product gib p
+  local -n caps="$2"
+  for p in "${PRODUCT_LIST[@]}"; do
+    caps[$p]=10
+  done
+  for pair in $(sed -n "s/^${setting}=//p" env/.env | tail -n 1 | tr -d "\"'" | tr ',' ' '); do
+    product="${pair%%=*}"
+    gib="${pair#*=}"
+    if [[ "$pair" != *=* || -z "$product" || -z "${caps[$product]+set}" ]]; then
+      echo "Error: \"$pair\" in ${setting} doesn't name a product in PRODUCTS as <product>=<GiB>" >&2
+      exit 1
+    fi
+    if [[ ! "$gib" =~ ^[1-9][0-9]{0,3}$ ]] || ((gib > 1000)); then
+      echo "Error: \"$pair\" in ${setting} must give a whole number of GiB from 1 to 1000" >&2
+      exit 1
+    fi
+    caps[$product]=$gib
+  done
+}
+declare -A LOG_CAP_GIB=() TRACE_CAP_GIB=()
+read_caps LOG_CAPS_GIB LOG_CAP_GIB
+read_caps TRACE_CAPS_GIB TRACE_CAP_GIB
 
 rm -rf generated
 mkdir -p generated/otel-collector generated/jaeger generated/opensearch generated/prometheus/scrape.d
@@ -147,19 +153,19 @@ YAML
   echo "    external: true"
 } > generated/jaeger/compose.yml
 
-# Retention: logs 14 days or 15 GiB and traces 7 days or the product's trace cap, so one product filling its cap
-# deletes only its own oldest indices; this server's own logs 7 days or 2 GiB.
+# Retention: logs 30 days or the product's log cap and traces 7 days or its trace cap, so one product filling its cap
+# deletes only its own oldest indices; this server's own logs 30 days or 10 GiB.
 {
-  echo "# Written by scripts/generate.sh from PRODUCTS and TRACE_CAPS_GIB in env/.env."
+  echo "# Written by scripts/generate.sh from PRODUCTS, LOG_CAPS_GIB and TRACE_CAPS_GIB in env/.env."
   echo "services:"
   echo "  housekeeping:"
   echo "    environment:"
   echo "      RETENTION_GROUPS: |"
   for p in "${PRODUCT_LIST[@]}"; do
-    echo "        $p-logs=otel-logs-$p-*=14d=16106127360"
+    echo "        $p-logs=otel-logs-$p-*=30d=$((LOG_CAP_GIB[$p] * 1073741824))"
     echo "        $p-traces=$p-jaeger-span-*,$p-jaeger-service-*=7d=$((TRACE_CAP_GIB[$p] * 1073741824))"
   done
-  echo "        observability-logs=otel-logs-observability-*=7d=2147483648"
+  echo "        observability-logs=otel-logs-observability-*=30d=10737418240"
 } > generated/opensearch/compose.yml
 
 # Each product's Jaeger, for the telemetry pipeline's health.
