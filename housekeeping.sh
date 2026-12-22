@@ -43,7 +43,10 @@ apply_policy() {
 # Indices keep the policy version they were given, so any on an older one than seq_no are moved to the latest. Checked
 # at every setup, a move that failed after the policy changed is retried.
 move_to_latest() {
-  local policy_id=$1 patterns=$2 seq_no=$3 explained older
+  local policy_id=$1 patterns=$2 seq_no=$3 indices explained older
+  # Explain refuses patterns that match no index, such as the traces of a product that sends none.
+  indices=$(curl -sf "${OPENSEARCH}/_cat/indices/${patterns}?h=index") || return 1
+  [[ -z "$indices" ]] && return 0
   explained=$(curl -sf "${OPENSEARCH}/_plugins/_ism/explain/${patterns}") || return 1
   older=$(grep -o '"policy_seq_no":[0-9]*' <<<"$explained" | cut -d: -f2 | grep -vx "$seq_no" || true)
   [[ -z "$older" ]] && return 0
