@@ -239,10 +239,11 @@ which every Ubuntu kernel since 20.10 has, and no kernel module.
   counter appears at its first match.
 - **Normal work that matches** is excluded in `agent/falco/rules.yaml`, by container and command, never by turning the
   rule off:
-  - While an image is built, the shells that its build tools start (`pnpm`, `node`, `git`, `apt-get`, and those that
-    compile PHP's extensions), and the programs it has just installed under `/usr` or compiled. A build step is told by
+  - While an image is built, every shell, and the programs it has just installed or compiled. A build step is told by
     its container ID, `system.slice`, which is how Falco reports it on a host whose Docker uses systemd cgroups.
-  - pnpm's cleanup shell in a one-off container (`docker compose run`), and `tar` starting `gzip`.
+  - When a container starts through `pnpm` or `npm`, the shells the package manager itself starts, unless a Node program
+    started the package manager. What the started program runs still counts.
+  - The check a native Node package runs when it is installed as a container starts, and `tar` starting `gzip`.
 
   Any other shell a web container's program starts still matches, and so does a build step's program run from `/tmp`.
 

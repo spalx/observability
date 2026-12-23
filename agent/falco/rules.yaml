@@ -14,39 +14,34 @@
   items: [crond, cron, supercronic]
 
 # An image being built: Falco can't name the container of a build step, and gives the cgroup it runs under instead.
+# Every build tool starts shells, and nothing outside can reach a build step, so none of its shells count.
 - macro: image_build_step
   condition: (container.id = "system.slice")
 
-# What starts shells while an image is built: a Node build's package manager and bundler, git fetching a dependency over
-# SSH, and what installs packages (frontend is debconf's), compiles PHP's extensions and enables Apache's modules. Falco
-# cuts a process name at 15 characters.
-- list: image_build_parents
-  items: [
-    pnpm, node, git,
-    apt-get, dpkg-preconfigu, frontend,
-    docker-php-ext-, install-php-ext, php, autoheader, autom4te, configure, make, awk, find,
-    a2enmod
-  ]
-
-- macro: image_build_shell
-  condition: (image_build_step and proc.pname in (image_build_parents))
-
-# pnpm starts this shell beside every command it runs, to stop what the command leaves behind. Only in a one-off
-# container (docker compose run), where a script is run by hand.
-- macro: one_off_pnpm_cleanup_shell
+# A package manager running a package's script, as a container does when it starts with "pnpm run start": pnpm as its own
+# program, or pnpm or npm run by Node. Not when Node started the package manager itself, as a web server that was broken
+# into would. What the script then starts still counts: only the package manager's own shells are left out.
+- macro: package_script_shell
   condition: >
-    (container.name contains "-run-" and proc.pname = pnpm
-    and proc.cmdline startswith "sh -c trap '' INT TERM HUP")
+    ((proc.pname = pnpm or proc.pcmdline startswith "node /usr/local/bin/pnpm "
+    or proc.pcmdline startswith "node /usr/local/bin/npm ")
+    and not proc.aexepath[2] endswith /node)
+
+# A native package choosing its prebuilt binary, when a container installs its packages as it starts.
+- macro: native_package_check_shell
+  condition: (proc.pname = node and proc.cmdline = "sh -c node-gyp-build-optional-packages-test")
 
 # tar starts its compressor through a shell, as a files backup does.
 - macro: tar_compressor_shell
   condition: (proc.pname = tar and proc.cmdline = "sh -c gzip")
 
 # A build step runs what it has just installed or compiled, which the stock rule sees as a program that wasn't in the base
-# image: anything under /usr, and the test program of a PECL extension's configure script.
+# image. Not from a temporary folder, where a download would be run from, except the test program of a PECL extension's
+# configure script.
 - macro: known_drop_and_execute_activities
   condition: >
-    (image_build_step and (proc.exepath startswith /usr/
+    (image_build_step and (not (proc.exepath startswith /tmp/ or proc.exepath startswith /var/tmp/
+    or proc.exepath startswith /dev/shm/)
     or (proc.exepath startswith /tmp/pear/temp/ and proc.name = conftest)))
   override:
     condition: replace
@@ -59,7 +54,8 @@
     spawned_process and container and proc.name in (shell_and_download_binaries)
     and not proc.pname in (container_exec_parents) and not proc.pname in (scheduler_parents) and not container_entrypoint
     and not proc.is_container_healthcheck=true
-    and not image_build_shell and not one_off_pnpm_cleanup_shell and not tar_compressor_shell
+    and not image_build_step and not package_script_shell and not native_package_check_shell
+    and not tar_compressor_shell
   output: >
     Shell or download tool started in a container by its program (container=%container.name
     image=%container.image.repository cmdline=%proc.cmdline parent=%proc.pname parent_cmdline=%proc.pcmdline
