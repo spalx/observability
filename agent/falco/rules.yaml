@@ -17,12 +17,13 @@
 - macro: image_build_step
   condition: (container.id = "system.slice")
 
-# What starts shells while an image is built: a Node build's package manager and bundler, and what installs packages,
-# compiles PHP's extensions and enables Apache's modules. Falco cuts a process name at 15 characters.
+# What starts shells while an image is built: a Node build's package manager and bundler, git fetching a dependency over
+# SSH, and what installs packages (frontend is debconf's), compiles PHP's extensions and enables Apache's modules. Falco
+# cuts a process name at 15 characters.
 - list: image_build_parents
   items: [
-    pnpm, node,
-    apt-get, dpkg-preconfigu,
+    pnpm, node, git,
+    apt-get, dpkg-preconfigu, frontend,
     docker-php-ext-, install-php-ext, php, autoheader, autom4te, configure, make, awk, find,
     a2enmod
   ]
