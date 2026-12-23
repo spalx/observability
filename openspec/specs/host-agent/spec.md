@@ -101,9 +101,21 @@ and each rule's match count as `falcosecurity_falco_rules_matches_total` with th
 - **THEN** nothing matches
 
 #### Scenario: An image is built on the host
-- **WHEN** a build step installs pnpm and runs `pnpm run build`, fetches a dependency with `git` over SSH, or installs
-  packages and compiles a PHP extension
+- **WHEN** a build step starts a shell with any build tool, or runs a program it has just installed or compiled outside
+  a temporary folder
 - **THEN** nothing matches
+
+#### Scenario: A deployed container starts
+- **WHEN** a container's start command is `pnpm run start` or `npm run start`, or a shell that runs `pnpm` commands
+- **THEN** nothing matches
+
+#### Scenario: A container installs its packages as it starts
+- **WHEN** `pnpm` installs packages in a running container and one of their install scripts runs a downloaded program
+- **THEN** the package manager's own shells don't match, and the downloaded program does
+
+#### Scenario: A broken-into program that a package manager started
+- **WHEN** the Node process that `pnpm run start` started runs `sh -c id`, or starts `pnpm` or `npm` to run a command
+- **THEN** the rule matches
 
 #### Scenario: A build step runs an unknown program
 - **WHEN** a build step runs a new program from `/tmp`
