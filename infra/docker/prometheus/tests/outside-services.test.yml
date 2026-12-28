@@ -175,24 +175,24 @@ tests:
     interval: 1m
     input_series:
       - series: 'http_client_request_duration_seconds_count{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
-        values: '0+1x1620'
+        values: '0+1x1640'
       - series: 'http_client_request_duration_seconds_sum{product="alpha",job="orders",server_address="api.pay.example",http_response_status_code="200"}'
-        values: '0+0.2x1560 314+2x59'
+        values: '0+0.2x1560 314+2x79'
     alert_rule_test:
       - eval_time: 1560m
         alertname: OutsideServiceSlow
         exp_alerts: []
-      - eval_time: 1580m
+      - eval_time: 1600m
         alertname: OutsideServiceSlow
         exp_alerts: []
-      - eval_time: 1600m
+      - eval_time: 1620m
         alertname: OutsideServiceSlow
         exp_alerts:
           - exp_labels: {severity: warning, product: alpha, server_address: api.pay.example, outside_service: Example Pay}
             exp_annotations:
               summary: "Example Pay is slow for alpha: its answers take 2s on average, against a usual 200ms"
               description: >-
-                Example Pay (api.pay.example) has answered alpha over three times slower than usual for at least 10
+                Example Pay (api.pay.example) has answered alpha over three times slower than usual for at least 30
                 minutes. Check first the Outside services dashboard: Answer time for when it started, and Calls per
                 minute for an unusual burst of alpha's own, which can wait in line before it is sent. Otherwise it is
                 the provider: check its status page, and what in alpha waits on it.

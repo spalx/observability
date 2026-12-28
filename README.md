@@ -150,7 +150,7 @@ addresses are left out.
 | Alert | Fires when |
 |---|---|
 | `OutsideServiceFailing` | over 3 calls from a product to a host failed the same way within 15 minutes, and they were over 20% of the calls to it; or, for a quiet host, at least 3 did within 6 hours and no call ended in any other way |
-| `OutsideServiceSlow` | for 10 minutes, a host's average answer time over 30 minutes is over 1 second and over 3 times its usual, with at least 10 answers |
+| `OutsideServiceSlow` | for 30 minutes, a host's average answer time over 30 minutes is over 1 second and over 3 times its usual, with at least 10 answers |
 
 - **Kinds of failure:** `no answer` (a timeout, a connection error, or a body that never arrived), `server error` (5xx),
   `rate limited` (429) and `credentials refused` (401, 403), which needs over 50% of the calls, since some clients sign
@@ -282,7 +282,8 @@ counts what the reverse proxies answered with success (`infra/docker/otel-collec
   scans chooses the path. The access log has it (`attributes.path` in OpenSearch Dashboards).
 - **Fallback pages:** many sites answer any unknown path with one page and status 200. They answer `/@vite/client` with
   it too, which is counted as a `path_kind` of its own, so checking that path every few minutes from outside keeps the
-  page's size known. An answer of another size is a real one; a server's own rule can alert on it.
+  page's size known. An answer of another size is a real one; a server's own rule can alert on it. An admin panel under
+  `/admin/` often has a fallback page of its own: check `/admin/@vite/client` as well.
 - **Samples:** the counter has one only when a request arrives. Ask which were seen (`count_over_time`), not how much
   they grew.
 - **Its test:** `infra/docker/otel-collector/test/probe-answers.test.sh`.

@@ -25,13 +25,16 @@ record() {
   record /@vite/client 200 397
   record /.env 200 397
   record /.env.production 200 397
+  # The same for an admin panel, whose fallback page differs from the site's
+  record /admin/@vite/client 200 1070
+  record /admin/.env 200 1070
   # Real answers, one of each kind
   record /api/.env 200 1204
   record /.git/config 206 100
   record /@fs/etc/passwd 200 2001
   record /@id/__vite-browser-external:x 200 2002
   record /__vite-browser-external 200 2003
-  # Never counted: errors, redirects, no content, look-alikes, other pages, and a path that only ends like the check
+  # Never counted: errors, redirects, no content, look-alikes, other pages, and paths that only look like the check
   record /.env 404 9001
   record /.env 301 9002
   record /.env 200 0 HEAD
@@ -41,6 +44,8 @@ record() {
   record /.gitignore 200 9005
   record / 200 9006
   record /x/@vite/client 200 9007
+  record /x/admin/@vite/client 200 9009
+  record /admin/@vite/client/x 200 9010
   # A service's own log line, not a proxy's
   record /.env 200 9008 GET ',"service":"api"'
 } >"$work/in/access.log"
@@ -72,6 +77,8 @@ for line in open(sys.argv[1]):
 want = {
     ("/@vite/client", "200", "397"): (1, "the site's fallback page"),
     ("/.env", "200", "397"): (2, "scans answered with the fallback page"),
+    ("/@vite/client", "200", "1070"): (1, "the admin panel's fallback page"),
+    ("/.env", "200", "1070"): (1, "a scan answered with the admin panel's fallback page"),
     ("/.env", "200", "1204"): (1, "a secrets file under another path"),
     ("/.git/", "206", "100"): (1, "part of a file under /.git/"),
     ("/@fs/", "200", "2001"): (1, "a file from a development server"),

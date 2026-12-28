@@ -106,7 +106,7 @@ groups:
             credentials, check the key or certificate {{ $labels.product }} uses.
           runbook_url: "#outsideservicefailing"
 
-      # A host that is failing is already alerted on.
+      # A host that is failing is already alerted on. Held for 30 minutes, since most slowdowns pass sooner by themselves.
       - alert: OutsideServiceSlow
         expr: |
           (
@@ -115,7 +115,7 @@ groups:
             unless on (product, server_address) outside_calls:failing:share
           )
           * on (server_address) group_left (outside_service) outside_calls:service:info
-        for: 10m
+        for: 30m
         labels:
           severity: warning
         annotations:
@@ -126,7 +126,7 @@ groups:
             $labels.server_address | query }}{{ . | first | value | humanizeDuration }}{{ end }}
           description: >-
             {{ $labels.outside_service }} ({{ $labels.server_address }}) has answered {{ $labels.product }} over three
-            times slower than usual for at least 10 minutes. Check first the Outside services dashboard: Answer time for
+            times slower than usual for at least 30 minutes. Check first the Outside services dashboard: Answer time for
             when it started, and Calls per minute for an unusual burst of {{ $labels.product }}'s own, which can wait in
             line before it is sent. Otherwise it is the provider: check its status page, and what in {{
             $labels.product }} waits on it.

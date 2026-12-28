@@ -1,6 +1,7 @@
 # Counts what the reverse proxies answer to paths that scanners probe for a leaked secrets file, a repository or a
 # development server, so a rule can tell a real answer from the site's fallback page: a page the site gives for any
 # path it doesn't know, known by its size from the answers to /@vite/client, which an uptime check asks for regularly.
+# An admin panel under /admin/ has a fallback page of its own, known from /@vite/client under it.
 #
 # Merged after central.yaml, whose log pipelines copy their masked records to forward/probe-answers. Only answers with
 # content count: a 2xx status, not to a HEAD request, with a size.
@@ -38,7 +39,7 @@ processors:
       - context: log
         statements:
           # The whole path, or anyone could pass another answer's size off as the fallback page's.
-          - set(attributes["path.kind"], "/@vite/client") where attributes["path"] == "/@vite/client"
+          - set(attributes["path.kind"], "/@vite/client") where IsMatch(attributes["path"], "^(/admin)?/@vite/client$")
           - set(attributes["path.kind"], "/.env") where attributes["path.kind"] == nil and IsMatch(attributes["path"], "/\\.env([^A-Za-z]|$)")
           - set(attributes["path.kind"], "/.git/") where attributes["path.kind"] == nil and IsMatch(attributes["path"], "/\\.git(/|$)")
           - set(attributes["path.kind"], "/@fs/") where attributes["path.kind"] == nil and IsMatch(attributes["path"], "/@fs/")
