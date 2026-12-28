@@ -88,15 +88,19 @@ server names as its own.
 - **THEN** it doesn't fire
 
 ### Requirement: An outside service that slows down alerts
-Prometheus SHALL fire `OutsideServiceSlow`, a warning, per product and outside host, when for 10 minutes the host's
+Prometheus SHALL fire `OutsideServiceSlow`, a warning, per product and outside host, when for 30 minutes the host's
 average answer time over 30 minutes is over 1 second and over 3 times its usual, with at least 10 answered calls in
 the 30 minutes. Usual SHALL be the greater of the median of that average over the week ending a day ago, and its
 highest value between 23 and 25 hours ago. A host with no average from over a day ago SHALL NOT fire. A host for which
 `OutsideServiceFailing` holds for the same product SHALL NOT fire. Calls that got no answer SHALL NOT count.
 
 #### Scenario: A service slows down
-- **WHEN** a host that usually answers in 0.2 seconds takes 2 seconds for 45 minutes
+- **WHEN** a host that usually answers in 0.2 seconds takes 2 seconds for an hour
 - **THEN** `OutsideServiceSlow` fires, naming the product, the average and the usual
+
+#### Scenario: A short slowdown
+- **WHEN** a host's average is over 1 second and over 3 times its usual for 20 minutes, then back to usual
+- **THEN** it doesn't fire
 
 #### Scenario: A daily batch
 - **WHEN** a host takes 20 seconds during a batch that runs at the same time every day, and 3 seconds otherwise
@@ -121,15 +125,21 @@ the service, the product, and the kind of failure or the average and usual times
 
 ### Requirement: Answers to the paths scanners probe are counted
 The server SHALL count each request a reverse proxy answered with a 2xx status and content, to a path that contains
-`/.env`, `/.git/`, `/@fs/`, `/@id/` or `/__vite-browser-external`, or that is `/@vite/client`, as
-`http_server_edge_probe_answers_total` with the labels `product`, `host`, `path_kind`, `status` and `bytes`.
-`path_kind` SHALL be the matched one of these and never the request's own path. Answers to `HEAD` requests, errors,
-redirects and answers without content SHALL NOT be counted. The counts SHALL be made from the masked records.
+`/.env`, `/.git/`, `/@fs/`, `/@id/` or `/__vite-browser-external`, or that is `/@vite/client` or
+`/admin/@vite/client`, as `http_server_edge_probe_answers_total` with the labels `product`, `host`, `path_kind`,
+`status` and `bytes`. `path_kind` SHALL be the matched one of these, `/@vite/client` for both of the last two, and never
+the request's own path. Answers to `HEAD` requests, errors, redirects and answers without content SHALL NOT be counted.
+The counts SHALL be made from the masked records.
 
 #### Scenario: A secrets file is served
 - **WHEN** alpha's proxy answers `/api/.env.local` on `shop.example.com` with status 200 and 1,204 bytes
 - **THEN** `http_server_edge_probe_answers_total{product="alpha", host="shop.example.com", path_kind="/.env",
   status="200", bytes="1204"}` counts it
+
+#### Scenario: An admin panel's fallback page
+- **WHEN** a site answers both `/admin/@vite/client` and `/admin/.env` with its admin page of 1,070 bytes
+- **THEN** both are counted with `bytes="1070"`, the first with `path_kind="/@vite/client"`, so a rule can tell that
+  the second is no real answer
 
 #### Scenario: Scans that find nothing
 - **WHEN** a scanner asks for a thousand different `/.env` paths and each gets a 404
